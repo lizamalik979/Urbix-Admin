@@ -1,0 +1,577 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* =============================================================================
+   URBIX ADMIN — DESIGN TOKENS
+   Mirrors the URBIX storefront (Figma: "Falak food" → handoff).
+   Single source of truth for colors, fonts, radius, shadows and motion.
+   To rebrand: change the brand palettes below. Never hardcode hex in components.
+   ============================================================================= */
+
+@theme {
+  /* ---------- Storefront brand colors (Figma variables) ---------- */
+  --color-rust: #9E3701;      /* Primary/Rust: buttons, links, active states */
+  --color-amber: #C46A25;     /* Primary/Amber: dots, counters, highlights */
+  --color-sand: #F2DFCF;      /* Primary/Sand: borders, active nav, banners */
+  --color-ivory: #F7F3F0;     /* Secondary/Ivory: page canvas, input fills */
+  --color-brown: #753415;     /* Secondary/Brown: offer bar, warning text */
+  --color-espresso: #140A06;  /* Secondary/Espresso: ink, dark tiles, footer */
+
+  /* ---------- Primary scale, built around Rust (600), Amber (500) and Sand (200) ---------- */
+  --color-primary-50: #FBF5F0;
+  --color-primary-100: #F7EADF;
+  --color-primary-200: #F2DFCF;
+  --color-primary-300: #E7BE9C;
+  --color-primary-400: #D9935C;
+  --color-primary-500: #C46A25;
+  --color-primary-600: #9E3701;
+  --color-primary-700: #842C00;
+  --color-primary-800: #753415;
+  --color-primary-900: #4F1B05;
+  --color-primary-950: #2E0C02;
+  --color-primary: var(--color-primary-600);
+  --color-primary-hover: var(--color-primary-700);
+  --color-primary-foreground: #FFFFFF;
+
+  /* Neutral: warm scale from Ivory (50) through Sand (200) to Espresso (950).
+     500 is the muted-text step: 5.4:1 on white, 4.9:1 on ivory. */
+  --color-neutral-50: #F7F3F0;
+  --color-neutral-100: #F4EAE2;
+  --color-neutral-200: #F2DFCF;
+  --color-neutral-300: #E3CDBB;
+  --color-neutral-400: #A8927F;
+  --color-neutral-500: #7A665A;
+  --color-neutral-600: #5E4C42;
+  --color-neutral-700: #4D3F37;
+  --color-neutral-800: #352A24;
+  --color-neutral-850: #2A1F1A;
+  --color-neutral-900: #1F1510;
+  --color-neutral-950: #140A06;
+  --color-neutral-975: #0D0604;
+
+  /* Secondary: white */
+  --color-secondary: #FFFFFF;
+  --color-secondary-hover: var(--color-neutral-50);
+  --color-secondary-foreground: var(--color-neutral-950);
+
+  /* Tertiary: Espresso */
+  --color-tertiary: var(--color-neutral-950);
+  --color-tertiary-hover: var(--color-neutral-850);
+  --color-tertiary-foreground: #FFFFFF;
+
+  /* ---------- Semantic tokens (flip in .dark below) ---------- */
+  --color-canvas: var(--color-ivory);
+  --color-canvas-muted: var(--color-neutral-100);
+  --color-canvas-subtle: var(--color-neutral-50);
+  --color-surface: var(--color-secondary);
+  --color-surface-sand: var(--color-sand);
+  --color-ink: var(--color-neutral-950);
+  --color-ink-secondary: var(--color-neutral-700);
+  --color-ink-muted: var(--color-neutral-500);
+  --color-ink-faint: var(--color-neutral-400);
+  --color-hairline: var(--color-neutral-200);
+  --color-border: var(--color-neutral-200);
+  --color-border-subtle: var(--color-neutral-300);
+  --color-border-dark: var(--color-neutral-850);
+  --color-ring: var(--color-primary-600);
+
+  /* Legacy aliases: "accent" points to the brand primary */
+  --color-accent: var(--color-primary-600);
+  --color-accent-hover: var(--color-primary-700);
+  --color-accent-light: var(--color-primary-100);
+  --color-accent-glow: rgb(158 55 1 / 0.2);
+
+  /* Sidebar: light, like the storefront "My account" sidebar */
+  --color-admin-sidebar: var(--color-surface);
+  --color-admin-sidebar-hover: var(--color-primary-50);
+  --color-admin-sidebar-active: var(--color-sand);
+  --color-admin-sidebar-border: var(--color-sand);
+  --color-admin-sidebar-text: var(--color-ink);
+  --color-admin-sidebar-active-text: var(--color-rust);
+  --color-admin-sidebar-muted: var(--color-neutral-500);
+
+  /* Status: success and warning follow the storefront order-status pills */
+  --color-status-success: #0C831F;
+  --color-status-success-bg: #E7F3E9;
+  --color-status-success-border: #BFE0C5;
+  --color-status-success-soft: #4ADE80;
+  --color-status-success-deep: #102A16;
+  --color-status-warning: #753415;
+  --color-status-warning-bg: #F7EAE1;
+  --color-status-warning-border: #EBCFB6;
+  --color-status-warning-soft: #E7A36B;
+  --color-status-warning-deep: #382013;
+  --color-status-danger: #A8261F;
+  --color-status-danger-bg: #FBEBEA;
+  --color-status-danger-border: #F0C7C4;
+  --color-status-danger-soft: #F87171;
+  --color-status-danger-deep: #3D1A18;
+  --color-status-info: #2A4B6B;
+  --color-status-info-bg: #EBF2F8;
+  --color-status-info-border: #BFD3E6;
+  --color-status-info-soft: #60A5FA;
+  --color-status-info-deep: #1A2E3D;
+
+  /* ---------- Typography ---------- */
+  /* Primary (Outfit): headings, figures, prices. Secondary (DM Sans): body, nav, buttons, forms. */
+  --font-primary: var(--font-outfit), "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-secondary: var(--font-dm-sans), "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-heading: var(--font-primary);
+  --font-body: var(--font-secondary);
+  --font-sans: var(--font-secondary);
+  --font-serif: var(--font-primary); /* legacy: old "serif" headings now use Outfit */
+  --font-display: var(--font-primary);
+
+  /* ---------- Radius (storefront: thumbs 14, tiles 20, cards 22, banners 28, pills 999) ---------- */
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 22px;
+  --radius-2xl: 28px;
+
+  /* ---------- Motion ---------- */
+  --ease-luxury: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --duration-micro: 150ms;
+  --duration-ui: 250ms;
+  --duration-page: 350ms;
+  --duration-reveal: 800ms;
+
+  /* ---------- Shadows (warm, Espresso-tinted) ---------- */
+  --shadow-luxury: 0 4px 16px 0 rgb(20 10 6 / 0.08);
+  --shadow-luxury-sm: 0 1px 3px rgb(20 10 6 / 0.04), 0 1px 2px rgb(20 10 6 / 0.02);
+  --shadow-luxury-md: 0 4px 16px 0 rgb(20 10 6 / 0.08);
+  --shadow-luxury-lg: 0 12px 32px -4px rgb(20 10 6 / 0.10), 0 4px 12px -2px rgb(20 10 6 / 0.05);
+  --shadow-luxury-xl: 0 24px 48px -12px rgb(20 10 6 / 0.16), 0 8px 24px -4px rgb(20 10 6 / 0.08);
+  --shadow-primary: 0 8px 10px 0 rgb(20 10 6 / 0.2);
+  --shadow-toggle: 0 2px 8px 0 rgb(20 10 6 / 0.08);
+
+  /* ---------- Animations ---------- */
+  --animate-fadeIn: fadeIn var(--duration-ui) var(--ease-luxury) both;
+  @keyframes fadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+}
+
+/* Dark mode: only semantic tokens change; brand palettes stay fixed */
+.dark {
+  --color-canvas: var(--color-neutral-975);
+  --color-canvas-muted: var(--color-neutral-900);
+  --color-canvas-subtle: var(--color-neutral-900);
+  --color-surface: var(--color-neutral-950);
+  --color-surface-sand: var(--color-neutral-900);
+  --color-ink: var(--color-neutral-50);
+  --color-ink-secondary: var(--color-neutral-200);
+  --color-ink-muted: var(--color-neutral-400);
+  --color-ink-faint: var(--color-neutral-500);
+  --color-hairline: var(--color-neutral-850);
+  --color-border: var(--color-neutral-850);
+  --color-border-subtle: var(--color-neutral-800);
+  --color-ring: var(--color-primary-400);
+  --color-accent-light: rgb(158 55 1 / 0.18);
+
+  --color-admin-sidebar: var(--color-neutral-950);
+  --color-admin-sidebar-hover: var(--color-neutral-900);
+  --color-admin-sidebar-active: rgb(158 55 1 / 0.22);
+  --color-admin-sidebar-border: var(--color-neutral-850);
+  --color-admin-sidebar-text: var(--color-neutral-50);
+  --color-admin-sidebar-active-text: var(--color-primary-300);
+  --color-admin-sidebar-muted: var(--color-neutral-400);
+}
+
+/* =============================================================================
+   BASE
+   ============================================================================= */
+@layer base {
+  html {
+    color-scheme: light;
+  }
+
+  body {
+    font-family: var(--font-body);
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    /* Storefront (Figma) sets DM Sans' optical size axis to 14 everywhere */
+    font-variation-settings: "opsz" 14;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-heading);
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+
+  /* Storefront buttons are DM Sans SemiBold */
+  button {
+    font-family: var(--font-body);
+  }
+
+  select, input, textarea {
+    font-family: var(--font-body);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    outline-color: var(--color-ring);
+  }
+
+  select:focus, input:focus, textarea:focus {
+    border-color: var(--color-primary);
+    box-shadow: 0 0 0 3px rgb(158 55 1 / 0.12);
+  }
+
+  input::placeholder, textarea::placeholder {
+    color: var(--color-ink-faint);
+  }
+
+  input[type="checkbox"], input[type="radio"] {
+    accent-color: var(--color-primary);
+  }
+
+  ::selection {
+    background-color: var(--color-primary);
+    color: var(--color-primary-foreground);
+  }
+}
+
+/* =============================================================================
+   REUSABLE COMPONENT CLASSES
+   Use these in JSX instead of repeating long utility strings, e.g.
+   <button className="btn btn-primary btn-md">Save</button>
+   ============================================================================= */
+@layer components {
+  /* ---------- Typography ---------- */
+  .text-display { @apply font-heading text-4xl sm:text-5xl font-semibold tracking-[-0.02em] text-ink; }
+  .text-h1 { @apply font-heading text-2xl sm:text-[32px] font-semibold tracking-[-0.02em] text-ink; }
+  .text-h2 { @apply font-heading text-xl sm:text-2xl font-semibold tracking-[-0.02em] text-ink; }
+  .text-h3 { @apply font-heading text-lg sm:text-xl font-semibold text-ink; }
+  .text-h4 { @apply font-heading text-base font-semibold text-ink; }
+  .text-body { @apply font-body text-[15px] leading-relaxed text-ink-secondary; }
+  .text-body-sm { @apply font-body text-[13px] leading-normal text-ink-muted; }
+  .text-caption { @apply font-body text-xs tracking-wide text-ink-muted; }
+  .text-overline { @apply font-body text-[11px] uppercase tracking-[0.2em] font-bold text-primary dark:text-primary-400; }
+
+  /* Storefront section eyebrow: "ORDER HISTORY ———" */
+  .eyebrow {
+    @apply inline-flex items-center gap-4 font-body text-xs font-bold uppercase tracking-[0.2em] text-ink;
+  }
+  .eyebrow::after {
+    content: "";
+    @apply block h-px w-14 sm:w-[90px] bg-current;
+  }
+
+  /* ---------- Buttons (pill-shaped, DM Sans SemiBold) ---------- */
+  .btn {
+    @apply relative inline-flex items-center justify-center gap-2 font-body font-semibold rounded-full whitespace-nowrap
+      transition-all duration-150 select-none cursor-pointer
+      focus:outline-none focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:ring-offset-1
+      disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-xs { @apply px-3 py-1 text-xs gap-1.5; }
+  .btn-sm { @apply px-4 py-1.5 text-[13px] gap-1.5; }
+  .btn-md { @apply px-5 py-2.5 text-sm; }
+  .btn-lg { @apply px-8 py-3.5 text-base gap-2.5; }
+  .btn-icon { @apply p-2.5 aspect-square; }
+
+  .btn-primary { @apply bg-primary text-primary-foreground hover:bg-brown hover:shadow-primary; }
+  .btn-secondary { @apply bg-surface text-ink border border-border hover:bg-canvas hover:border-border-subtle dark:bg-neutral-900 dark:hover:bg-neutral-850; }
+  .btn-tertiary { @apply bg-tertiary text-tertiary-foreground hover:bg-tertiary-hover dark:bg-neutral-50 dark:text-neutral-950 dark:hover:bg-white; }
+  .btn-outline { @apply bg-surface text-primary border-[1.5px] border-primary hover:bg-primary-50 dark:bg-transparent dark:text-primary-300 dark:border-primary-400 dark:hover:bg-primary/15; }
+  .btn-outline-ink { @apply bg-transparent text-ink border border-ink hover:bg-ink hover:text-surface; }
+  .btn-ghost { @apply bg-transparent text-ink-secondary hover:bg-canvas-muted hover:text-ink; }
+  .btn-danger { @apply bg-status-danger-bg text-status-danger border border-status-danger-border hover:bg-status-danger hover:text-white dark:bg-status-danger-deep dark:text-status-danger-soft dark:border-status-danger-deep; }
+
+  /* ---------- Cards (white, Sand hairline, 22px radius) ---------- */
+  .card { @apply bg-surface text-ink border border-border rounded-xl; }
+  .card-muted { @apply bg-canvas text-ink border border-border rounded-xl; }
+  .card-sand { @apply bg-sand text-espresso rounded-2xl dark:bg-neutral-900 dark:text-neutral-50; }
+  .card-tertiary { @apply bg-tertiary text-tertiary-foreground border border-neutral-850 rounded-xl; }
+  .card-dark { @apply bg-tertiary text-tertiary-foreground border border-neutral-850 rounded-xl; }
+  .card-brand { @apply bg-primary text-primary-foreground rounded-xl; }
+  .card-hover { @apply transition-all duration-200 hover:shadow-luxury-md hover:border-border-subtle; }
+  .card-header { @apply px-6 py-5 border-b border-border flex items-center justify-between gap-3; }
+  .card-body { @apply p-6; }
+  .card-footer { @apply px-6 py-4 border-t border-border bg-canvas/60 rounded-b-xl flex items-center justify-between; }
+
+  /* Stat tile, like the profile banner stats */
+  .stat-tile { @apply bg-surface rounded-[20px] px-6 py-[18px] flex flex-col gap-0.5; }
+  .stat-value { @apply font-heading text-[30px] leading-none font-semibold text-ink; }
+  .stat-label { @apply font-body text-sm font-medium text-ink-secondary; }
+
+  /* ---------- Forms (Ivory pill fields with Sand border) ---------- */
+  .form-label { @apply text-[15px] font-semibold font-body text-ink; }
+  .form-input {
+    @apply w-full h-12 px-5 text-[15px] font-body bg-canvas text-ink placeholder:text-ink-faint
+      border border-border rounded-full outline-none transition-all duration-150
+      hover:border-border-subtle
+      focus:border-primary focus:ring-3 focus:ring-primary/12
+      disabled:bg-canvas-muted disabled:cursor-not-allowed;
+  }
+  textarea.form-input { @apply h-auto min-h-24 py-3.5 rounded-lg; }
+  .form-input-error { @apply border-status-danger focus:border-status-danger focus:ring-status-danger/20; }
+  .form-hint { @apply text-xs text-ink-muted; }
+  .form-error { @apply text-xs text-status-danger dark:text-status-danger-soft; }
+  /* Storefront form alert: Rust tint, Rust text */
+  .form-alert { @apply flex items-start gap-2 rounded-2xl bg-primary/8 px-4 py-3 text-[15px] text-primary dark:bg-primary/15 dark:text-primary-300; }
+  /* Small pill field for toolbars, filters and inline table edits */
+  .form-input-sm { @apply h-10 px-4 text-sm; }
+
+  /* Segmented control, like the sign-in "Mobile number / Email" toggle */
+  /* Never wider than its container: on narrow screens the options scroll sideways instead of overflowing the page. */
+  .segmented { @apply inline-flex max-w-full gap-1 p-1 bg-canvas border border-border rounded-full overflow-x-auto; scrollbar-width: none; }
+  .segmented::-webkit-scrollbar { display: none; }
+  .segmented-item { @apply relative flex-1 shrink-0 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-full text-sm font-semibold font-body text-ink whitespace-nowrap transition-all cursor-pointer; }
+  .segmented-item-active { @apply bg-surface text-primary shadow-toggle dark:text-primary-300; }
+
+  /* ---------- Badges (status pills) ---------- */
+  .badge { @apply inline-flex items-center gap-1.5 text-xs font-semibold font-body px-3 py-1 rounded-full border border-transparent whitespace-nowrap; }
+  .badge-primary { @apply bg-sand text-primary dark:bg-primary/20 dark:text-primary-300; }
+  .badge-secondary { @apply bg-surface text-ink border-border dark:bg-neutral-900; }
+  .badge-tertiary { @apply bg-tertiary text-tertiary-foreground dark:bg-neutral-50 dark:text-neutral-950; }
+  .badge-neutral { @apply bg-canvas-muted text-ink-secondary; }
+  .badge-success { @apply bg-[rgb(12_131_31/0.1)] text-status-success dark:bg-status-success-deep dark:text-status-success-soft; }
+  .badge-warning { @apply bg-[rgb(196_106_37/0.14)] text-status-warning dark:bg-status-warning-deep dark:text-status-warning-soft; }
+  .badge-danger { @apply bg-status-danger-bg text-status-danger dark:bg-status-danger-deep dark:text-status-danger-soft; }
+  .badge-info { @apply bg-status-info-bg text-status-info dark:bg-status-info-deep dark:text-status-info-soft; }
+
+  /* ---------- Tables ---------- */
+  .table-base { @apply w-full text-sm font-body text-left; }
+  .table-head { @apply bg-canvas text-[11px] font-body font-bold uppercase tracking-[0.14em] text-ink-muted border-b border-border; }
+  .table-row { @apply border-b border-border last:border-0 hover:bg-primary-50/60 dark:hover:bg-neutral-900 transition-colors; }
+
+  /* ---------- Data panels (orders, transactions): KPI cards, line tabs, readable tables ---------- */
+  .kpi {
+    @apply relative flex flex-col gap-3 sm:gap-4 p-4 sm:p-6 text-left bg-surface text-ink border border-border rounded-xl
+      transition-all duration-200;
+  }
+  .kpi-interactive {
+    @apply cursor-pointer hover:shadow-luxury-md hover:border-border-subtle hover:-translate-y-0.5
+      focus:outline-none focus-visible:ring-3 focus-visible:ring-ring/30;
+  }
+  .kpi-active { @apply border-primary/60 shadow-luxury-md ring-1 ring-primary/25 dark:border-primary-400/60; }
+  .kpi-icon { @apply hidden sm:flex w-11 h-11 rounded-[14px] items-center justify-center shrink-0; }
+  .kpi-label { @apply font-body text-[15px] font-medium text-ink-secondary; }
+  .kpi-value { @apply font-heading text-[26px] sm:text-[34px] leading-none font-semibold tracking-[-0.02em] tabular-nums text-ink; }
+  .kpi-note { @apply font-body text-sm text-ink-muted; }
+
+  .panel { @apply bg-surface text-ink border border-border rounded-xl overflow-hidden; }
+
+  .tabs-line { @apply flex gap-1 overflow-x-auto border-b border-border px-3 sm:px-5; scrollbar-width: none; }
+  .tabs-line::-webkit-scrollbar { display: none; }
+  .tab-line {
+    @apply relative inline-flex items-center gap-2 px-3 py-4 font-body text-[15px] font-semibold whitespace-nowrap
+      text-ink-muted transition-colors cursor-pointer hover:text-ink
+      focus:outline-none focus-visible:text-ink focus-visible:ring-2 focus-visible:ring-ring/30 rounded-t-md;
+  }
+  .tab-line::after {
+    content: "";
+    @apply absolute left-3 right-3 -bottom-px h-[3px] rounded-full bg-transparent transition-colors;
+  }
+  .tab-line-active { @apply text-ink; }
+  .tab-line-active::after { @apply bg-primary dark:bg-primary-400; }
+  .tab-count {
+    @apply inline-flex min-w-6 h-6 px-2 items-center justify-center rounded-full bg-canvas-muted
+      font-body text-xs font-semibold tabular-nums text-ink-secondary transition-colors;
+  }
+  .tab-line-active .tab-count { @apply bg-primary text-primary-foreground dark:bg-primary-400 dark:text-neutral-950; }
+
+  .toolbar { @apply flex flex-col lg:flex-row lg:items-center gap-3 p-4 sm:px-5 border-b border-border; }
+  .search-field { @apply relative flex-1 min-w-0; }
+  .search-field > svg { @apply absolute left-4 top-1/2 -translate-y-1/2 w-[18px] h-[18px] text-ink-faint pointer-events-none; }
+  .search-field > input { @apply w-full h-11 pl-11 pr-4 text-[15px]; }
+  .date-range {
+    @apply flex items-center gap-2 h-11 px-4 rounded-full border border-border bg-canvas text-[15px] text-ink
+      transition-all hover:border-border-subtle focus-within:border-primary focus-within:ring-3 focus-within:ring-primary/12;
+  }
+  .date-range input {
+    @apply h-auto flex-1 sm:flex-none sm:w-[8.5rem] min-w-0 p-0 border-0 rounded-none bg-transparent text-[15px] text-ink tabular-nums
+      outline-none shadow-none focus:shadow-none;
+  }
+  .toolbar-meta { @apply flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 text-sm text-ink-muted border-b border-border bg-canvas/50; }
+
+  .data-table { @apply w-full text-left font-body text-[15px] text-ink border-collapse; }
+  .data-table thead th {
+    @apply px-4 first:pl-5 last:pr-5 py-3.5 bg-canvas/60 border-b border-border text-left
+      font-body text-xs font-semibold uppercase tracking-[0.08em] text-ink-muted whitespace-nowrap;
+  }
+  .data-table tbody tr { @apply border-b border-border last:border-0 transition-colors hover:bg-primary-50/70 dark:hover:bg-neutral-900; }
+  .data-table tbody td { @apply px-4 first:pl-5 last:pr-5 py-4 align-middle; }
+  .cell-main { @apply block text-[15px] font-medium text-ink leading-snug; }
+  .cell-sub { @apply block text-[13px] text-ink-muted leading-snug mt-1; }
+  .cell-mono { @apply font-mono text-sm font-semibold text-ink tracking-tight; }
+  .cell-money { @apply font-heading text-base font-semibold text-ink tabular-nums whitespace-nowrap; }
+
+  .menu-item {
+    @apply w-full min-h-11 flex items-center gap-2.5 px-3 py-2 rounded-lg font-body text-[15px] font-medium text-ink-secondary text-left
+      transition-colors cursor-pointer hover:bg-canvas hover:text-ink focus:outline-none focus-visible:bg-canvas
+      disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent;
+  }
+
+  .avatar {
+    @apply inline-flex w-10 h-10 items-center justify-center rounded-full shrink-0 bg-sand text-primary
+      font-heading text-sm font-semibold uppercase dark:bg-primary/20 dark:text-primary-300;
+  }
+
+  /* ---------- Navigation (storefront "Account / Nav item") ---------- */
+  .nav-label { @apply font-body text-[11px] font-bold uppercase tracking-[0.16em] text-ink; }
+  .nav-link {
+    @apply relative flex items-center gap-3 h-11 px-4 rounded-full font-body text-[15px] font-medium
+      text-admin-sidebar-text hover:bg-admin-sidebar-hover transition-colors;
+  }
+  .nav-link-active { @apply bg-admin-sidebar-active text-admin-sidebar-active-text font-semibold hover:bg-admin-sidebar-active; }
+  .nav-dot { @apply w-2 h-2 rounded-full shrink-0 bg-sand dark:bg-neutral-800; }
+  .nav-link-active .nav-dot { @apply bg-primary dark:bg-primary-400; }
+
+  /* ---------- Misc ---------- */
+  .divider { @apply h-px w-full bg-border; }
+  .focus-ring { @apply focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40; }
+}
+
+/* =============================================================================
+   STACKED TABLES ON PHONES
+   Add `table-stack` to a <table> and `data-label="Column"` to its cells: below md
+   each row becomes a two-column card of labelled values, so phones never get a
+   squeezed, sideways-scrolling table. From md up it is an ordinary table.
+     data-stack="full"     cell spans the whole card width
+     data-stack="actions"  full width, right-aligned, no label (row buttons)
+     data-stack="end"      one column, bottom-right, no label (row buttons that fit
+                           beside the last labelled cell; use with an odd cell count)
+     data-stack="title"    full width, no label (the row's headline cell)
+   Cells with colspan (loading / empty rows) always span the full width.
+   Unlayered on purpose, so these rules win over the cells' padding utilities.
+   ============================================================================= */
+@media (width < 48rem) {
+  .table-stack,
+  .table-stack tbody {
+    display: block;
+    width: 100%;
+  }
+  .table-stack thead {
+    display: none;
+  }
+  .table-stack tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.875rem 1rem;
+    padding: 1rem;
+  }
+  .table-stack td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    text-align: left;
+  }
+  .table-stack td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 0.25rem;
+    font-family: var(--font-body);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--color-ink-muted);
+  }
+  .table-stack td[colspan],
+  .table-stack td[data-stack="full"],
+  .table-stack td[data-stack="title"],
+  .table-stack td[data-stack="actions"] {
+    grid-column: 1 / -1;
+  }
+  .table-stack td[colspan] {
+    padding: 2.5rem 0;
+    text-align: center;
+  }
+  .table-stack td[data-stack="actions"] {
+    margin-top: -0.25rem;
+    padding-top: 0.75rem;
+    border-top: 1px dashed var(--color-border);
+  }
+  .table-stack td[data-stack="actions"] > * {
+    justify-content: flex-end;
+  }
+  /* Row buttons that share the last line with a labelled cell (bottom-right). */
+  .table-stack td[data-stack="end"] {
+    align-self: end;
+  }
+  .table-stack td[data-stack="end"] > * {
+    justify-content: flex-end;
+  }
+  /* A "title" cell leads the card: let its text use the full width. */
+  .table-stack td[data-stack="title"] [class*="max-w-"] {
+    max-width: none;
+  }
+}
+
+/* iOS Safari zooms the page when a field under 16px gets focus; keep fields at 16px on phones. */
+@media (pointer: coarse) and (width < 48rem) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+/* Legacy: some pages toggle a plain ".active" class */
+.active {
+  background-color: var(--color-admin-sidebar-active);
+  border-color: var(--color-primary);
+  color: var(--color-admin-sidebar-active-text);
+}
+
+/* Reduced motion support */
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Enter animation for modals ("animate-in fade-in zoom-in-95") */
+@keyframes enter-zoom {
+  from { opacity: 0; transform: scale(0.97); }
+  to { opacity: 1; transform: scale(1); }
+}
+.animate-in { animation: enter-zoom var(--duration-ui) var(--ease-luxury) both; }
+
+/* Skeleton shimmer */
+@keyframes luxury-shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(90deg, var(--color-canvas-muted) 0%, var(--color-hairline) 50%, var(--color-canvas-muted) 100%);
+  background-size: 200% 100%;
+  animation: luxury-shimmer 1.8s ease-in-out infinite;
+}
+
+/* Scrollbar */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: var(--color-canvas); }
+::-webkit-scrollbar-thumb { background: var(--color-border-subtle); border-radius: 999px; }
+::-webkit-scrollbar-thumb:hover { background: var(--color-primary-400); }
+
+.scrollbar-none::-webkit-scrollbar { display: none; }
+.scrollbar-none { -ms-overflow-style: none; scrollbar-width: none; }
+
+/* Toasts (react-toastify) */
+.Toastify__toast {
+  font-family: var(--font-body) !important;
+  font-size: 0.875rem !important;
+  border-radius: var(--radius-lg) !important;
+  border: 1px solid var(--color-border) !important;
+  box-shadow: var(--shadow-luxury-lg) !important;
+  background-color: var(--color-surface) !important;
+  color: var(--color-ink) !important;
+}
+.Toastify__toast--success { border-left: 4px solid var(--color-status-success) !important; }
+.Toastify__toast--error { border-left: 4px solid var(--color-status-danger) !important; }
+.Toastify__toast--info { border-left: 4px solid var(--color-primary) !important; }
+.Toastify__progress-bar { background: var(--color-primary) !important; }
