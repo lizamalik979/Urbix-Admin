@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useCallback, useMemo } from "react";
+import React, { useEffect, useState, useCallback, useRef } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
 import { useAdminAuth } from "../../context/AdminAuthContext";
@@ -13,10 +13,11 @@ import {
   ConfirmDialog,
   Drawer,
   PageHeader,
+  Pagination,
   Tabs,
 } from "../../components/ui";
 import type { TabItem } from "../../components/ui/Tabs";
-import type { ApiError } from "../../types";
+import type { ApiError, ApiPagination } from "../../types";
 import type {
   User as UserAccount,
   UserRole,
@@ -37,13 +38,31 @@ import {
   RefreshCw,
 } from "lucide-react";
 
+/** Accounts per page. */
+const PAGE_SIZE = 25;
+
 export default function UsersManagement() {
   const { token, backendUrl, adminUser } = useAdminAuth();
 
   const [users, setUsers] = useState<UserAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState<UserRoleFilter>("all");
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState<ApiPagination | null>(null);
+  const [roleCounts, setRoleCounts] = useState<Record<UserRoleFilter, number> | null>(null);
+
+  // Search runs on the server; wait for typing to pause
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(searchTerm.trim()), 350);
+    return () => clearTimeout(t);
+  }, [searchTerm]);
+
+  // A new search or role tab starts from the first page
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedSearch, roleFilter]);
 
   // Create User Modal State
   const [createModalOpen, setCreateModalOpen] = useState(false);
@@ -66,33 +85,46 @@ export default function UsersManagement() {
   const [userToDelete, setUserToDelete] = useState<UserAccount | null>(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
 
-  // Fetch Users from Backend
+  // Newer requests win, so a slow response can't replace a newer page
+  const requestRef = useRef(0);
+
+  // Fetch one page of users from the backend
   const fetchUsers = useCallback(async () => {
     if (!token) return;
+    const requestId = ++requestRef.current;
     try {
       setLoading(true);
-      const params = new URLSearchParams();
+      const params = new URLSearchParams({ page: String(page), limit: String(PAGE_SIZE) });
       if (roleFilter !== "all") params.append("role", roleFilter);
-      if (searchTerm.trim()) params.append("search", searchTerm.trim());
+      if (debouncedSearch) params.append("search", debouncedSearch);
 
       const res = await axios.get<UserListResponse>(`${backendUrl}/api/v1/user/all?${params.toString()}`, {
         headers: { token }
       });
+      if (requestId !== requestRef.current) return;
 
       if (res.data?.success) {
         setUsers(res.data.data?.users || []);
+        setPagination(res.data.pagination ?? null);
+        setRoleCounts(res.data.data?.counts ?? null);
       } else {
         toast.error(res.data?.message || "Failed to fetch users");
       }
     } catch (err) {
+      if (requestId !== requestRef.current) return;
       const error = err as ApiError;
       toast.error(
         error.response?.data?.message || error.message || "Failed to load users"
       );
     } finally {
-      setLoading(false);
+      if (requestId === requestRef.current) setLoading(false);
     }
-  }, [backendUrl, token, roleFilter, searchTerm]);
+  }, [backendUrl, token, roleFilter, debouncedSearch, page]);
+
+  // Deleting the last account on the last page: fall back to the page before it
+  useEffect(() => {
+    if (pagination?.totalPages && page > pagination.totalPages) setPage(pagination.totalPages);
+  }, [pagination, page]);
 
   useEffect(() => {
     fetchUsers();
@@ -229,19 +261,11 @@ export default function UsersManagement() {
     }
   };
 
-  const roleCounts = useMemo(() => {
-    const counts: Record<UserRoleFilter, number> = { all: users.length, user: 0, admin: 0 };
-    users.forEach((u) => {
-      const r = u.role || 'user';
-      if (counts[r] !== undefined) counts[r]++;
-    });
-    return counts;
-  }, [users]);
-
+  // Counts come from the server and cover every page (they follow the search, not the tab)
   const tabs: TabItem<UserRoleFilter>[] = [
-    { id: "all", label: "All accounts", count: roleCounts.all },
-    { id: "user", label: "Buyers", count: roleCounts.user },
-    { id: "admin", label: "Admins", count: roleCounts.admin },
+    { id: "all", label: "All accounts", count: roleCounts?.all },
+    { id: "user", label: "Buyers", count: roleCounts?.user },
+    { id: "admin", label: "Admins", count: roleCounts?.admin },
   ];
 
   return (
@@ -413,6 +437,11 @@ export default function UsersManagement() {
             </tbody>
           </table>
         </div>
+        {(pagination?.totalPages ?? 1) > 1 && (
+          <div className="px-4 border-t border-border">
+            <Pagination pagination={pagination} onPageChange={setPage} loading={loading} />
+          </div>
+        )}
       </div>
 
       {/* EDIT ROLE SLIDE-OUT DRAWER */}

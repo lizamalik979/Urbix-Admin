@@ -46,6 +46,8 @@ export interface OrderItemProductRef {
   category?: string;
   price?: number;
   image?: ImageSource;
+  /** Current stock (the admin order list includes it). */
+  stock?: number;
 }
 
 /** One line item on an order. */

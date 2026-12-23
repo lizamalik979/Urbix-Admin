@@ -4,18 +4,16 @@ import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import axios from 'axios';
 import { toast } from 'react-toastify';
 import { useAdminAuth } from '../../context/AdminAuthContext';
+import ProductImportModal from '../../components/products/ProductImportModal';
 
 // Import Modular Dashboard Sections
 import DashboardHeader from '../../components/dashboard/DashboardHeader';
 import NeedsAttentionSection from '../../components/dashboard/NeedsAttentionSection';
 import KpiCardsSection from '../../components/dashboard/KpiCardsSection';
 import MainAnalyticsSection from '../../components/dashboard/MainAnalyticsSection';
-import OperationalInsightsSection from '../../components/dashboard/OperationalInsightsSection';
 import RecentOrdersTable from '../../components/dashboard/RecentOrdersTable';
 import OrderDetailsDrawer from '../../components/dashboard/OrderDetailsDrawer';
-import RestockModal from '../../components/dashboard/RestockModal';
 import type { Order, OrderListResponse, OrderStatusUpdateResponse, OrderStatusValue } from '../../types/order';
-import type { ProductVariant } from '../../types/product';
 import type {
   ChartDataPoint,
   ChartTimeframe,
@@ -30,7 +28,6 @@ import type {
   OrderStatusCounts,
   PaymentBreakdown,
   ReviewListCountsResponse,
-  TopProduct,
   TwoFactorStatusResponse,
 } from '../../types/dashboard';
 import { orderRef } from '../../lib/orderRef';
@@ -41,6 +38,10 @@ type CsvRow = (string | number)[];
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 const SPARKLINE_SLICES = 7;
+/** "Low stock" on the dashboard: this many units or fewer. */
+const LOW_STOCK_AT = 15;
+/** How many low-stock products the dashboard loads (lowest stock first); the count covers all of them. */
+const LOW_STOCK_LIST = 50;
 
 const orderTotal = (o: Order): number => o.grandTotal || o.amount || 0;
 
@@ -50,6 +51,23 @@ const percentChange = (curr: number, prev: number): number | null => (prev > 0 ?
 export default function Dashboard() {
   const { token, backendUrl, currency } = useAdminAuth();
 
+  // CSV bulk upload of products. Opened by the header button, by /dashboard?import=1, or by the command
+  // palette (which also fires "products:open-import" in case this page is already open).
+  const [importOpen, setImportOpen] = useState(false);
+  useEffect(() => {
+    const open = () => {
+      setImportOpen(true);
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('import')) {
+        url.searchParams.delete('import');
+        window.history.replaceState(window.history.state, '', url.pathname + url.search);
+      }
+    };
+    if (new URLSearchParams(window.location.search).get('import') === '1') open();
+    window.addEventListener('products:open-import', open);
+    return () => window.removeEventListener('products:open-import', open);
+  }, []);
+
   // Primary State
   const [loading, setLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -58,7 +76,9 @@ export default function Dashboard() {
   // Raw API Data
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [allOrders, setAllOrders] = useState<Order[]>([]);
+  // The lowest-stock products (at most LOW_STOCK_LIST of them), and how many are low in all
   const [productsList, setProductsList] = useState<DashboardProduct[]>([]);
+  const [lowStockTotal, setLowStockTotal] = useState(0);
 
   // Controls & Filters
   const [dateRange, setDateRange] = useState<DateRangeOption>('today'); // 'today' | '7days' | '30days' | 'quarter' | 'custom'
@@ -73,8 +93,6 @@ export default function Dashboard() {
   // Modals & Drawers
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
-  const [restockProduct, setRestockProduct] = useState<DashboardProduct | null>(null);
-  const [isRestockOpen, setIsRestockOpen] = useState(false);
 
   // The order list is paginated (max 100 per page). The dashboard's date-range metrics need recent
   // history, so load the newest orders page by page, capped at 1,000.
@@ -102,7 +120,10 @@ export default function Dashboard() {
       const [statsRes, ordersRes, productsRes, securityRes, reviewsRes] = await Promise.allSettled([
         axios.post<DashboardStatsResponse>(`${backendUrl}/api/v1/order/dashboard`, {}, { headers: { token } }),
         fetchRecentOrders(),
-        axios.get<DashboardProductListResponse>(`${backendUrl}/api/v1/product/list`, { headers: { token } }),
+        axios.get<DashboardProductListResponse>(`${backendUrl}/api/v1/product/list`, {
+          headers: { token },
+          params: { page: 1, limit: LOW_STOCK_LIST, sort: 'stock-asc', maxStock: LOW_STOCK_AT },
+        }),
         axios.get<TwoFactorStatusResponse>(`${backendUrl}/api/v1/user/2fa/status`, { headers: { token } }),
         axios.get<ReviewListCountsResponse>(`${backendUrl}/api/v1/review/admin/list`, { headers: { token }, params: { status: 'pending' } }),
       ]);
@@ -116,8 +137,9 @@ export default function Dashboard() {
       }
 
       if (productsRes.status === 'fulfilled' && productsRes.value.data.success) {
-        const products = productsRes.value.data.data;
-        setProductsList(Array.isArray(products) ? products : products?.products || []);
+        const products = productsRes.value.data.data || [];
+        setProductsList(products);
+        setLowStockTotal(productsRes.value.data.pagination?.total ?? products.length);
       }
 
       if (securityRes.status === 'fulfilled' && securityRes.value.data.success) {
@@ -392,40 +414,11 @@ export default function Dashboard() {
     return counts;
   }, [currentOrders]);
 
-  // Top Products from the items of revenue-counting orders
-  const topProducts = useMemo((): TopProduct[] => {
-    const stockById = new Map(productsList.map((p) => [p._id, p.stock]));
-    const itemMap: Record<string, TopProduct> = {};
-    currentOrders.filter(countsAsRevenue).forEach((o) => {
-      (o.items || []).forEach((item) => {
-        // productId is a populated product on the order list, a plain id on older records
-        const productId = typeof item.productId === 'object' ? item.productId?._id : item.productId;
-        const id = productId || item._id || item.name || 'unknown';
-        if (!itemMap[id]) {
-          itemMap[id] = {
-            _id: id,
-            name: item.name || 'Catalog Product',
-            image: item.image,
-            unitsSold: 0,
-            revenue: 0,
-            stock: productId ? stockById.get(productId) : undefined,
-          };
-        }
-        itemMap[id].unitsSold += (item.quantity || 1);
-        itemMap[id].revenue += ((item.priceAtTimeOfPurchase || item.price || 0) * (item.quantity || 1));
-      });
-    });
-
-    // No sales in the range: the panel shows its empty state
-    return Object.values(itemMap).sort((a, b) => b.revenue - a.revenue);
-  }, [currentOrders, productsList]);
-
-  // Low-Stock Products
+  // Low-stock products (the API sends them lowest first), for the header's low-stock count
   const lowStockProducts = useMemo((): DashboardProduct[] => {
-    return productsList
-      .filter((p) => (p.stock !== undefined ? p.stock : 50) <= 15)
-      .sort((a, b) => (a.stock || 0) - (b.stock || 0));
+    return productsList.filter((p) => (p.stock !== undefined ? p.stock : 50) <= LOW_STOCK_AT);
   }, [productsList]);
+  const lowStockCount = Math.max(0, lowStockTotal - (productsList.length - lowStockProducts.length));
 
   // Customer Insights
   const customerInsights = useMemo((): CustomerInsights => {
@@ -480,13 +473,6 @@ export default function Dashboard() {
     } catch (err) {
       throw err;
     }
-  };
-
-  // 8. Restock Handler
-  const handleRestockSuccess = (productId: string, newStock: number, variants?: ProductVariant[]) => {
-    setProductsList((prev) =>
-      prev.map((p) => (p._id === productId ? { ...p, stock: newStock, ...(variants && { variants }) } : p))
-    );
   };
 
   // 9. Export Comprehensive Report as CSV
@@ -600,12 +586,13 @@ export default function Dashboard() {
         onRefresh={() => fetchAllData(true)}
         isRefreshing={isRefreshing}
         onExport={handleExportReport}
+        onImport={() => setImportOpen(true)}
       />
 
       {/* Critical Actions / Needs Attention Panel */}
       <NeedsAttentionSection
         pendingOrdersCount={orderStatusCounts.placed + orderStatusCounts.processing + orderStatusCounts.shipped}
-        lowStockCount={lowStockProducts.length || 0}
+        lowStockCount={lowStockCount}
         pendingReviewsCount={pendingReviewsCount}
         twoFactorEnabled={twoFactorEnabled}
       />
@@ -626,20 +613,7 @@ export default function Dashboard() {
         paymentData={paymentBreakdown}
       />
 
-      {/* SECTION 4: Operational Insights (New Row) */}
-      <OperationalInsightsSection
-        currency={currency}
-        orderStatusCounts={orderStatusCounts}
-        topProducts={topProducts}
-        lowStockProducts={lowStockProducts}
-        customerInsights={customerInsights}
-        onQuickRestock={(product) => {
-          setRestockProduct(product);
-          setIsRestockOpen(true);
-        }}
-      />
-
-      {/* SECTION 5: Improved Recent Orders Table */}
+      {/* SECTION 4: Recent Orders Table */}
       <RecentOrdersTable
         orders={allOrders}
         currency={currency}
@@ -661,17 +635,13 @@ export default function Dashboard() {
         onUpdateStatus={handleUpdateOrderStatus}
       />
 
-      {/* Quick Restock Modal */}
-      <RestockModal
-        product={restockProduct}
-        isOpen={isRestockOpen}
-        onClose={() => {
-          setIsRestockOpen(false);
-          setRestockProduct(null);
-        }}
+      {/* CSV bulk upload of products; refreshes the stock and catalogue figures afterwards */}
+      <ProductImportModal
+        isOpen={importOpen}
+        onClose={() => setImportOpen(false)}
         backendUrl={backendUrl}
         token={token}
-        onSuccess={handleRestockSuccess}
+        onImported={() => fetchAllData(true)}
       />
     </div>
   );

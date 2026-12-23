@@ -20,9 +20,9 @@ import {
 import { useAdminAuth } from '../../context/AdminAuthContext';
 import CategoryModal from '../../components/CategoryModal';
 import { Button, EmptyState, ConfirmDialog, PageHeader, Drawer } from '../../components/ui';
-import type { ApiError, ApiPagination } from '../../types';
+import type { ApiError } from '../../types';
 import type { Category, CategoryApiResponse, CategoryDraft } from '../../types/category';
-import type { Product, ProductImage } from '../../types/product';
+import type { CategoryProductStats, Product, ProductImage, ProductPageResponse, ProductStatsResponse } from '../../types/product';
 
 /* ------------------------------------------------------------------ */
 /* Helpers                                                             */
@@ -32,15 +32,10 @@ type CategoryIconSize = 'sm' | 'md' | 'lg';
 type SortOption = 'name' | 'most' | 'least';
 type StockFilter = 'all' | 'in' | 'low' | 'out';
 
-interface ProductListResponse {
-  success: boolean;
-  message?: string;
-  data?: Product[] | { products?: Product[] };
-  pagination?: ApiPagination;
-}
-
+/** A category's figures from GET /product/stats (summed over names that differ only in case or spaces). */
 interface CategoryStats {
-  products: Product[];
+  /** The category names products actually store, for filtering the drawer's list. */
+  names: string[];
   total: number;
   inStock: number;
   low: number;
@@ -48,6 +43,7 @@ interface CategoryStats {
   units: number;
   minPrice: number | null;
   maxPrice: number | null;
+  preview: CategoryProductStats['preview'];
 }
 
 // Same rules as the products page
@@ -61,23 +57,37 @@ const firstImage = (p: Product) => imageSrc(Array.isArray(p.image) ? p.image[0] 
 /** Products reference categories by name, not id. */
 const categoryKey = (name?: string) => (name ?? '').trim().toLowerCase();
 
-function buildStats(products: Product[]): CategoryStats {
-  let inStock = 0, low = 0, out = 0, units = 0;
-  let minPrice: number | null = null, maxPrice: number | null = null;
-  for (const p of products) {
-    const s = stockOf(p);
-    units += Math.max(s, 0);
-    if (s <= 0) out++;
-    else if (s <= LOW_STOCK) low++;
-    else inStock++;
-    const price = salePrice(p);
-    if (minPrice === null || price < minPrice) minPrice = price;
-    if (maxPrice === null || price > maxPrice) maxPrice = price;
-  }
-  return { products, total: products.length, inStock, low, out, units, minPrice, maxPrice };
+const EMPTY_STATS: CategoryStats = {
+  names: [], total: 0, inStock: 0, low: 0, out: 0, units: 0, minPrice: null, maxPrice: null, preview: [],
+};
+
+const minOf = (a: number | null, b: number | null) => (a === null ? b : b === null ? a : Math.min(a, b));
+const maxOf = (a: number | null, b: number | null) => (a === null ? b : b === null ? a : Math.max(a, b));
+
+function addStats(into: CategoryStats, row: CategoryProductStats): CategoryStats {
+  return {
+    names: [...into.names, row.category],
+    total: into.total + row.total,
+    inStock: into.inStock + row.inStock,
+    low: into.low + row.lowStock,
+    out: into.out + row.outOfStock,
+    units: into.units + row.units,
+    minPrice: minOf(into.minPrice, row.minPrice),
+    maxPrice: maxOf(into.maxPrice, row.maxPrice),
+    preview: [...into.preview, ...row.preview].slice(0, 4),
+  };
 }
 
-const EMPTY_STATS = buildStats([]);
+/** Products per "Load more" in the category drawer. */
+const DRAWER_PAGE = 30;
+
+/** The drawer's stock tabs as the API's minStock / maxStock range. */
+const STOCK_RANGE: Record<StockFilter, { minStock?: number; maxStock?: number }> = {
+  all: {},
+  in: { minStock: LOW_STOCK + 1 },
+  low: { minStock: 1, maxStock: LOW_STOCK },
+  out: { maxStock: 0 },
+};
 
 const formatDate = (value?: string) =>
   value ? new Date(value).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
@@ -141,14 +151,14 @@ function ProductThumb({ src, alt, className = 'w-11 h-11 rounded-lg' }: { src?: 
 }
 
 /** Overlapping round thumbnails of the first few products in a category. */
-function ProductStack({ products }: { products: Product[] }) {
+function ProductStack({ products, total }: { products: CategoryStats['preview']; total: number }) {
   const shown = products.slice(0, 4);
-  const extra = products.length - shown.length;
+  const extra = total - shown.length;
   if (!shown.length) return null;
   return (
     <div className="flex -space-x-2">
       {shown.map((p) => (
-        <ProductThumb key={p._id} src={firstImage(p)} alt={p.name} className="w-8 h-8 rounded-full ring-2 ring-surface" />
+        <ProductThumb key={p._id} src={imageSrc(p.image)} alt={p.name} className="w-8 h-8 rounded-full ring-2 ring-surface" />
       ))}
       {extra > 0 && (
         <div className="w-8 h-8 rounded-full ring-2 ring-surface bg-canvas-muted border border-border flex items-center justify-center text-[10px] font-semibold text-ink-secondary tabular-nums">
@@ -225,11 +235,10 @@ export default function CategoriesPage() {
   const searchRef = useRef<HTMLInputElement>(null);
 
   const [categories, setCategories] = useState<Category[]>([]);
-  const [products, setProducts] = useState<Product[]>([]);
+  // Per category name, from GET /product/stats
+  const [categoryStats, setCategoryStats] = useState<CategoryProductStats[]>([]);
   const [loading, setLoading] = useState(true);
   const [productsLoaded, setProductsLoaded] = useState(false);
-  // Catalog size reported by the API; if larger than what we loaded, counts are partial
-  const [catalogTotal, setCatalogTotal] = useState<number | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [sortBy, setSortBy] = useState<SortOption>('name');
 
@@ -258,21 +267,21 @@ export default function CategoriesPage() {
     }
   }, [backendUrl]);
 
-  // The whole catalog comes back unpaginated, so counts computed here are exact.
+  // Counts per category, computed by the API over the whole catalogue
   const fetchProducts = useCallback(async () => {
+    if (!token) return;
     try {
-      const res = await axios.get<ProductListResponse>(`${backendUrl}/api/v1/product/list`, {
-        headers: token ? { token } : {},
+      const res = await axios.get<ProductStatsResponse>(`${backendUrl}/api/v1/product/stats`, {
+        headers: { token },
+        params: { lowStock: LOW_STOCK },
       });
-      if (res.data.success) {
-        const items = Array.isArray(res.data.data) ? res.data.data : res.data.data?.products || [];
-        setProducts(items);
-        setCatalogTotal(res.data.pagination?.total ?? items.length);
+      if (res.data.success && res.data.data) {
+        setCategoryStats(res.data.data.byCategory);
         setProductsLoaded(true);
       }
     } catch (err) {
       const error = err as ApiError;
-      console.warn('Failed to load products for category counts:', error.message);
+      console.warn('Failed to load product counts for categories:', error.message);
     }
   }, [backendUrl, token]);
 
@@ -299,28 +308,23 @@ export default function CategoriesPage() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // Group products under their category (matched by name)
-  const { statsByCategory, orphanProducts } = useMemo(() => {
+  // Match the API's per-name figures to categories (products store the category by name)
+  const { statsByCategory, orphanStats } = useMemo(() => {
     const known = new Set(categories.map((c) => categoryKey(c.name)));
-    const groups = new Map<string, Product[]>();
-    const orphans: Product[] = [];
-    for (const p of products) {
-      const key = categoryKey(p.category);
+    const byKey = new Map<string, CategoryStats>();
+    const orphans: CategoryProductStats[] = [];
+    for (const row of categoryStats) {
+      const key = categoryKey(row.category);
       if (!known.has(key)) {
-        orphans.push(p);
+        orphans.push(row);
         continue;
       }
-      const list = groups.get(key);
-      if (list) list.push(p);
-      else groups.set(key, [p]);
+      byKey.set(key, addStats(byKey.get(key) ?? EMPTY_STATS, row));
     }
     const stats = new Map<string, CategoryStats>();
-    for (const c of categories) {
-      const list = (groups.get(categoryKey(c.name)) ?? []).sort((a, b) => a.name.localeCompare(b.name));
-      stats.set(c._id, buildStats(list));
-    }
-    return { statsByCategory: stats, orphanProducts: orphans };
-  }, [categories, products]);
+    for (const c of categories) stats.set(c._id, byKey.get(categoryKey(c.name)) ?? EMPTY_STATS);
+    return { statsByCategory: stats, orphanStats: orphans };
+  }, [categories, categoryStats]);
 
   const statsFor = useCallback((c: Category) => statsByCategory.get(c._id) ?? EMPTY_STATS, [statsByCategory]);
 
@@ -339,25 +343,69 @@ export default function CategoriesPage() {
   const viewing = viewingId ? categories.find((c) => c._id === viewingId) ?? null : null;
   const viewingStats = viewing ? statsFor(viewing) : EMPTY_STATS;
 
-  const drawerProducts = useMemo(() => {
-    const q = drawerSearch.trim().toLowerCase();
-    return viewingStats.products.filter((p) => {
-      if (q && !p.name.toLowerCase().includes(q)) return false;
-      const s = stockOf(p);
-      if (drawerFilter === 'in') return s > LOW_STOCK;
-      if (drawerFilter === 'low') return s > 0 && s <= LOW_STOCK;
-      if (drawerFilter === 'out') return s <= 0;
-      return true;
-    });
-  }, [viewingStats, drawerSearch, drawerFilter]);
+  // The drawer's products: searched and filtered by the API, name order, more loaded on demand (cursor paging)
+  const [drawerProducts, setDrawerProducts] = useState<Product[]>([]);
+  const [drawerCursor, setDrawerCursor] = useState<string | null>(null);
+  const [drawerMatches, setDrawerMatches] = useState<number | null>(null);
+  const [drawerLoading, setDrawerLoading] = useState(false);
+  const [drawerQuery, setDrawerQuery] = useState('');
+  const drawerRequest = useRef(0);
 
-  const totalAssigned = products.length - orphanProducts.length;
+  useEffect(() => {
+    const t = setTimeout(() => setDrawerQuery(drawerSearch.trim()), 300);
+    return () => clearTimeout(t);
+  }, [drawerSearch]);
+
+  const drawerNames = viewingStats.names.join(',');
+
+  const loadDrawerProducts = useCallback(async (cursor: string) => {
+    if (!drawerNames || !token) return;
+    const requestId = ++drawerRequest.current;
+    setDrawerLoading(true);
+    try {
+      const res = await axios.get<ProductPageResponse>(`${backendUrl}/api/v1/product/list`, {
+        headers: { token },
+        params: {
+          category: drawerNames,
+          cursor,
+          limit: DRAWER_PAGE,
+          sort: 'name-asc',
+          withTotal: cursor === '',
+          ...(drawerQuery && { search: drawerQuery }),
+          ...STOCK_RANGE[drawerFilter],
+        },
+      });
+      if (requestId !== drawerRequest.current) return;
+      const rows = res.data.data || [];
+      setDrawerProducts((prev) => (cursor === '' ? rows : [...prev, ...rows]));
+      setDrawerCursor(res.data.pagination?.nextCursor ?? null);
+      if (cursor === '') setDrawerMatches(res.data.pagination?.total ?? rows.length);
+    } catch (err) {
+      if (requestId !== drawerRequest.current) return;
+      const error = err as ApiError;
+      toast.error(error.response?.data?.message || error.message || 'Could not load products');
+    } finally {
+      if (requestId === drawerRequest.current) setDrawerLoading(false);
+    }
+  }, [backendUrl, token, drawerNames, drawerQuery, drawerFilter]);
+
+  // A new category, search or stock tab starts the list again
+  useEffect(() => {
+    setDrawerProducts([]);
+    setDrawerCursor(null);
+    setDrawerMatches(null);
+    if (viewingId && drawerNames) loadDrawerProducts('');
+  }, [viewingId, drawerNames, loadDrawerProducts]);
+
+  const totalAssigned = categories.reduce((sum, c) => sum + statsFor(c).total, 0);
+  const orphanCount = orphanStats.reduce((sum, o) => sum + o.total, 0);
   const emptyCount = productsLoaded ? categories.filter((c) => statsFor(c).total === 0).length : 0;
 
   /* ---------------- actions ---------------- */
 
   const openView = (category: Category) => {
     setDrawerSearch('');
+    setDrawerQuery('');
     setDrawerFilter('all');
     setViewingId(category._id);
   };
@@ -426,12 +474,6 @@ export default function CategoriesPage() {
   };
 
   const openProductEdit = (product: Product) => {
-    // Same hand-off the products page uses, so the edit page doesn't need to refetch
-    try {
-      sessionStorage.setItem(`edit-product:${product._id}`, JSON.stringify(product));
-    } catch {
-      /* storage unavailable: the edit page loads the product itself */
-    }
     router.push(`/list/edit/${product._id}`);
   };
 
@@ -475,7 +517,7 @@ export default function CategoriesPage() {
 
           {stats.total > 0 && (
             <div className="absolute bottom-3 right-3 pointer-events-none">
-              <ProductStack products={stats.products} />
+              <ProductStack products={stats.preview} total={stats.total} />
             </div>
           )}
         </div>
@@ -598,21 +640,14 @@ export default function CategoriesPage() {
         </div>
       </div>
 
-      {catalogTotal !== null && catalogTotal > products.length && (
-        <div className="card-muted px-5 py-3 text-xs text-ink-muted">
-          Counts are based on the newest <strong className="text-ink">{products.length}</strong> of{' '}
-          <strong className="text-ink">{catalogTotal}</strong> products the API returned.
-        </div>
-      )}
-
       {/* Products whose category name doesn't match any category */}
-      {orphanProducts.length > 0 && (
+      {orphanCount > 0 && (
         <div className="card-muted px-5 py-3 text-xs text-ink-muted flex items-start gap-2">
           <TriangleAlert className="w-4 h-4 text-status-warning shrink-0 mt-px" />
           <span>
-            <strong className="text-ink">{orphanProducts.length}</strong> product{orphanProducts.length === 1 ? '' : 's'} use a category
+            <strong className="text-ink">{orphanCount}</strong> product{orphanCount === 1 ? '' : 's'} use a category
             that doesn&apos;t exist here (
-            {Array.from(new Set(orphanProducts.map((p) => p.category?.trim() || 'blank'))).slice(0, 4).join(', ')}
+            {Array.from(new Set(orphanStats.map((o) => o.category?.trim() || 'blank'))).slice(0, 4).join(', ')}
             ). Create a matching category or{' '}
             <Link href="/list" className="font-semibold text-primary dark:text-primary-300 hover:underline">
               reassign them
@@ -776,6 +811,7 @@ export default function CategoriesPage() {
                         value={drawerSearch}
                         onChange={(e) => setDrawerSearch(e.target.value)}
                         placeholder={`Search ${viewingStats.total} products`}
+                        aria-label="Search this category's products"
                         className="form-input form-input-sm pl-9"
                       />
                     </div>
@@ -803,8 +839,11 @@ export default function CategoriesPage() {
                   </div>
 
                   {drawerProducts.length === 0 ? (
-                    <p className="text-sm text-ink-muted text-center py-8">No products match these filters.</p>
+                    <p className="text-sm text-ink-muted text-center py-8">
+                      {drawerLoading ? 'Loading products…' : 'No products match these filters.'}
+                    </p>
                   ) : (
+                    <>
                     <ul className="card divide-y divide-border overflow-hidden">
                       {drawerProducts.map((p) => {
                         const stock = stockOf(p);
@@ -849,6 +888,23 @@ export default function CategoriesPage() {
                         );
                       })}
                     </ul>
+                    <div className="flex items-center justify-between gap-3 text-xs text-ink-muted">
+                      <span className="tabular-nums">
+                        Showing {drawerProducts.length}
+                        {drawerMatches !== null && <> of {drawerMatches}</>}
+                      </span>
+                      {drawerCursor && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => loadDrawerProducts(drawerCursor)}
+                          disabled={drawerLoading}
+                        >
+                          {drawerLoading ? 'Loading…' : 'Load more'}
+                        </Button>
+                      )}
+                    </div>
+                    </>
                   )}
                 </>
               )}

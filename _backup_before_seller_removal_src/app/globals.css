@@ -3,7 +3,7 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* =============================================================================
-   FOREVER ADMIN — DESIGN TOKENS
+   URBIX ADMIN — DESIGN TOKENS
    Single source of truth for colors, fonts, radius, shadows and motion.
    To rebrand: change the brand palettes below. Never hardcode hex in components.
    ============================================================================= */

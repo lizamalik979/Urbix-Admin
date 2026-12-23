@@ -8,9 +8,10 @@ import AdminShell from '../components/AdminShell';
 import Login from '../components/Login';
 import type { AdminUser, ApiError } from '../types';
 
-export const backendUrl =
+export const backendUrl = (
   process.env.NEXT_PUBLIC_BACKEND_URL ||
-  'http://localhost:4000';
+  'http://localhost:4000'
+).replace(/\/+$/, '');
 export const currency = '₹';
 
 export interface AdminAuthContextValue {

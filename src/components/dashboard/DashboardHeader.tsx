@@ -10,6 +10,7 @@ import {
   ChevronDown, 
   Check, 
   Clock, 
+  Upload,
 } from 'lucide-react';
 import { Button, Badge } from '../ui';
 import type { CustomDateRange, DateRangeOption } from '../../types/dashboard';
@@ -38,6 +39,8 @@ export interface DashboardHeaderProps {
   onRefresh: () => void;
   isRefreshing: boolean;
   onExport: () => void;
+  /** Opens the CSV bulk upload of products. */
+  onImport: () => void;
 }
 
 export default function DashboardHeader({
@@ -51,6 +54,7 @@ export default function DashboardHeader({
   onRefresh,
   isRefreshing,
   onExport,
+  onImport,
 }: DashboardHeaderProps) {
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [showCustomModal, setShowCustomModal] = useState(false);
@@ -129,6 +133,16 @@ export default function DashboardHeader({
             icon={<Download className="w-3.5 h-3.5 text-ink-muted" />}
           >
             Export CSV
+          </Button>
+
+          {/* Bulk upload products from a CSV */}
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={onImport}
+            icon={<Upload className="w-3.5 h-3.5 text-ink-muted" />}
+          >
+            Bulk upload
           </Button>
 
           {/* Add Product Link */}

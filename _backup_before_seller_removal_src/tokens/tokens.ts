@@ -1,5 +1,5 @@
 /**
- * Forever Admin — Design Tokens (JS mirror of src/app/globals.css)
+ * Urbix Admin — Design Tokens (JS mirror of src/app/globals.css)
  *
  * globals.css is the source of truth for styling. Use this file only where
  * you need a raw value in JavaScript (charts, canvas, emails, inline SVG).

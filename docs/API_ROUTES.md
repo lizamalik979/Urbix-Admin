@@ -96,9 +96,13 @@ the backend.**
 | 12 | POST | `/user/delete` | token | admin | `app/users` |
 | 13 | GET | `/product/list` | optional | any | `app/list`, `app/dashboard` |
 | 14 | POST | `/product/add` | token | admin | `app/add` |
-| 15 | POST | `/product/update` | token | admin | `app/list`, `dashboard/RestockModal` |
+| 15 | POST | `/product/update` | token | admin | `app/list` |
 | 16 | POST | `/product/remove` | token | admin | `app/list` |
-| 17 | GET | `/product/insights/:id` | optional | admin | `ProductDashboardModal`, `app/product-dashboard/[id]` |
+| 17 | GET | `/product/insights/:id` | optional | admin | – (no longer called by the admin; product analytics are the marketing report, 17d) |
+| 17d | GET | `/product/:id/marketing?range=` | token | admin | `app/product-dashboard/[id]/marketing` |
+| 17a | GET | `/product/bulk-export` | token | admin | `components/products/ProductExportButton` |
+| 17b | GET | `/product/bulk-template` | token | admin | `components/products/ProductImportModal` (from `app/dashboard`) |
+| 17c | POST | `/product/bulk-upload` | token | admin | `components/products/ProductImportModal` (from `app/dashboard`) |
 | 18 | GET | `/category` | – | public | `app/add`, `app/list`, `app/categories` |
 | 19 | POST | `/category` | optional | admin ⚠ verify | `components/CategoryModal.jsx` |
 | 20 | PUT | `/category/:id` | optional | admin ⚠ verify | `components/CategoryModal.jsx` |
@@ -110,7 +114,7 @@ the backend.**
 | 26 | GET | `/review/admin/list` | optional | admin | `app/reviews`, `app/dashboard` |
 | 27 | POST | `/review/admin/update-status` | optional | admin | `app/reviews` |
 | 28 | POST | `/review/delete` | optional | admin | `app/reviews` |
-| 29 | DELETE | `/review/:id` | optional | admin | `ProductDashboardModal`, `app/product-dashboard/[id]` |
+| 29 | DELETE | `/review/:id` | optional | admin | – (no longer called by the admin; reviews are deleted from `app/reviews`, 28) |
 | 30 | GET | `/payment/list` | token | admin | `app/transactions` |
 
 There is no refund endpoint: refunds are issued from the Razorpay dashboard. The panels link to it.
@@ -240,14 +244,6 @@ Same fields as **add**, plus:
 The edit page omits `variants` for a product that still uses per-option pricing until the admin clicks
 "Set up variants", so its stored `variantPrices` / `variantImages` are kept.
 
-**Also used for restock** ([RestockModal.tsx](../src/components/dashboard/RestockModal.tsx)). For a product
-with variants it sends only `{ id, variants }` with each variant's stock raised (the backend rejects a bare
-`stock` for such products). Otherwise that call
-sends only `id, name, price, category, subCategory, stock, existingImages, attributes`. It does
-**not** send `description`, `discount`, `bestseller`, `sizes`, `variantImages` or `variantPrices`.
-⚠ verify: if the backend overwrites missing fields with empty values, a restock wipes them.
-`stock` is computed on the client (`current + added`), so two restocks at the same time can lose one.
-
 ### 6.4 `POST /product/remove`
 
 **Body:** `{ id }`
@@ -265,6 +261,27 @@ inventory  { currentStock, stockStatus, sellThroughRate, sizeStock }
 reviews    { items: Review[],
              stats: { averageRating, totalReviews, breakdown, breakdownPercentages } }
 ```
+
+### 6.7 `GET /product/:id/marketing?range=7d|30d|90d|12m|all`
+
+The marketing analysis report page (`/product-dashboard/[id]/marketing`, linked from the product dashboard and
+the product insights modal). One request per product and range: the backend runs one aggregation over the
+orders that contain the product, plus a few small queries in parallel, and caches the result for 60 s
+(`&refresh=1` skips the cache). The page keeps each range in memory for 60 s and fetches a range when its
+button is hovered, so switching ranges is instant. Field reference: backend `docs/API.md`; types in
+`src/types/marketing.ts`; recommendation rules in `src/lib/marketingReport.ts`.
+
+### 6.6 CSV export and import
+
+Called from `lib/productCsvApi.ts`; the report types are in `lib/productCsv.ts`. The column reference is in the backend's `docs/API.md`.
+
+| Route | Notes |
+| --- | --- |
+| `GET /product/bulk-export` | The Products page's **Export** button. Downloads every product in the import format, with `productId` and `version`. `?category=<name>` when a category filter is active and the admin picks "Only <category>". Headers `X-Export-Count` and `X-Export-Skipped` drive the toast |
+| `GET /product/bulk-template` | **Download template** in the import dialog. The dialog opens from the Dashboard's **Bulk upload** button, from `/dashboard?import=1`, or from ⌘K → "Import Products from CSV" |
+| `POST /product/bulk-upload` | `multipart/form-data`, field `file`; query `dryRun`, `createCategories`. The import dialog always sends a dry run first and shows the report (created / updated / unchanged / skipped). Only a confirm sends `dryRun=false`. **400** with `errors[]` (`{ rows, product, message }`) means nothing was imported, and the rows are listed. **409** means a product changed during the import: export again |
+
+The upload is all or nothing. Rows with a `productId` update that product, but they are refused if it changed after the export. Limits: 2 MB and 2000 rows, which the dialog also checks before sending.
 
 ---
 

@@ -352,7 +352,7 @@ export default function OrderDetailsDrawer({
                   </div>
                   <div className="flex-1 min-w-0">
                     {productId ? (
-                      <Link href={`/product-dashboard/${productId}`} className="text-sm font-heading font-semibold text-ink hover:text-primary truncate block">
+                      <Link href={`/product-dashboard/${productId}/marketing`} className="text-sm font-heading font-semibold text-ink hover:text-primary truncate block">
                         {name}
                       </Link>
                     ) : (

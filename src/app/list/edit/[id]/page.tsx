@@ -5,7 +5,7 @@ import axios from "axios";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "react-toastify";
-import { BarChart3, Eye, ImageIcon, Package, Sparkles } from "lucide-react";
+import { Eye, ImageIcon, Package, Sparkles, TrendingUp } from "lucide-react";
 import { useAdminAuth } from "../../../../context/AdminAuthContext";
 import ProductImageGallery, {
   galleryFromUrls,
@@ -46,15 +46,8 @@ import {
 } from "../../../../lib/variants/validation";
 import { Badge, Button, Dropdown, EmptyState, PageHeader } from "../../../../components/ui";
 import type { ApiError } from "../../../../types";
-import type { Category, GalleryImage, Product, ProductAttribute, ProductImage, VariantPickerImage } from "../../../../types/product";
+import type { Category, GalleryImage, Product, ProductAttribute, ProductEditResponse, ProductImage, VariantPickerImage } from "../../../../types/product";
 import type { SectionKey } from "../../../../types/variant";
-
-interface ProductListResponse {
-  success: boolean;
-  message?: string;
-  /** Either the product array itself or a wrapper object, depending on the backend version. */
-  data?: Product[] | { products?: Product[] };
-}
 
 interface CategoryListResponse {
   success: boolean;
@@ -80,17 +73,6 @@ interface EditProductPageProps {
 
 const getImageSrc = (img: ProductImage | undefined) =>
   typeof img === "object" && img?.src ? img.src : (img as string | undefined);
-
-/** The product the list page passed along when Edit was clicked, if any. */
-function readHandoff(id: string): Product | null {
-  try {
-    const raw = sessionStorage.getItem(`edit-product:${id}`);
-    const parsed = raw ? (JSON.parse(raw) as Product) : null;
-    return parsed?._id === id ? parsed : null;
-  } catch {
-    return null;
-  }
-}
 
 export default function EditProductPage({ params }: EditProductPageProps) {
   const { id: productId } = use(params);
@@ -161,14 +143,18 @@ export default function EditProductPage({ params }: EditProductPageProps) {
     setLegacyOptions(saved.length === 0 && usableAttributes(editorAttributes).length > 0);
   }, []);
 
-  // Load the product (the list endpoint is the only one that returns every editable field) and categories
+  // Load the product by id (GET /product/:id/edit returns every editable field, never cached) and categories
   useEffect(() => {
+    // The edit endpoint is admin-only: wait for the session token
+    if (!token) return;
     let cancelled = false;
     const load = async () => {
       try {
         setLoading(true);
         const [productRes, categoryRes] = await Promise.all([
-          axios.get<ProductListResponse>(backendUrl + "/api/v1/product/list", { headers: token ? { token } : {} }),
+          axios.get<ProductEditResponse>(`${backendUrl}/api/v1/product/${encodeURIComponent(productId)}/edit`, {
+            headers: { token },
+          }),
           axios.get<CategoryListResponse>(backendUrl + "/api/v1/category").catch((err: ApiError) => {
             console.warn("Failed to load categories for edit page:", err.message);
             return null;
@@ -180,8 +166,7 @@ export default function EditProductPage({ params }: EditProductPageProps) {
           toast.error(productRes.data.message || "Failed to load product");
           return;
         }
-        const items = Array.isArray(productRes.data.data) ? productRes.data.data : productRes.data.data?.products || [];
-        const found = items.find((p) => p._id === productId) || readHandoff(productId);
+        const found = productRes.data.data ?? null;
         setProduct(found);
         if (found) fillForm(found);
       } catch (err) {
@@ -442,9 +427,9 @@ export default function EditProductPage({ params }: EditProductPageProps) {
         ]}
         actions={
           <>
-            <Link href={`/product-dashboard/${product._id}`} className="btn btn-sm btn-ghost">
-              <BarChart3 className="w-4 h-4" />
-              Insights
+            <Link href={`/product-dashboard/${product._id}/marketing`} className="btn btn-sm btn-ghost">
+              <TrendingUp className="w-4 h-4" />
+              Marketing report
             </Link>
             <Button type="button" variant="secondary" size="md" onClick={() => leave("/list")} className="hidden sm:inline-flex">
               Cancel

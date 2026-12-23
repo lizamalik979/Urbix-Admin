@@ -1,3 +1,5 @@
+import type { ApiPagination } from "./index";
+
 /**
  * Shared catalogue domain types: products, variants, images, categories and the
  * per-product insights payload returned by `/api/v1/product/insights/:id`.
@@ -271,4 +273,46 @@ export interface ProductInsights {
   sales: ProductSalesInsights;
   inventory: ProductInventoryInsights;
   reviews: ProductReviewsInsights;
+}
+
+/** GET /api/v1/product/list with `page` or `cursor`: one page of products. */
+export interface ProductPageResponse {
+  success: boolean;
+  message?: string;
+  data?: Product[];
+  pagination?: ApiPagination;
+}
+
+/** GET /api/v1/product/:id/edit (admin): one product with every editable field. */
+export interface ProductEditResponse {
+  success: boolean;
+  message?: string;
+  data?: Product;
+}
+
+/** One category's figures in GET /api/v1/product/stats. `category` is the name products store. */
+export interface CategoryProductStats {
+  category: string;
+  total: number;
+  inStock: number;
+  lowStock: number;
+  outOfStock: number;
+  /** Units on hand (negative stock counts as 0). */
+  units: number;
+  /** Lowest / highest price after the product-wide discount. */
+  minPrice: number | null;
+  maxPrice: number | null;
+  /** Up to 4 products in name order, for thumbnails. */
+  preview: { _id: string; name: string; image?: ProductImage }[];
+}
+
+/** GET /api/v1/product/stats?lowStock=N (admin) */
+export interface ProductStatsResponse {
+  success: boolean;
+  message?: string;
+  data?: {
+    lowStock: number;
+    totals: { all: number; inStock: number; lowStock: number; outOfStock: number; onSale: number; bestseller: number };
+    byCategory: CategoryProductStats[];
+  };
 }

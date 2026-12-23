@@ -6,10 +6,21 @@ import { toast } from "react-toastify";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAdminAuth } from "../../context/AdminAuthContext";
-import ProductDashboardModal from "../../components/ProductDashboardModal";
-import { ConfirmDialog, PageHeader } from "../../components/ui";
+import ProductExportButton from "../../components/products/ProductExportButton";
+import { ConfirmDialog, PageHeader, Pagination } from "../../components/ui";
+import { formatDate, formatRelative } from "../../lib/format";
+import { useDebouncedCallback } from "../../hooks/useDebouncedCallback";
 import {
-  BarChart3,
+  MAX_SEARCH_LENGTH,
+  PRODUCT_SEARCH_EVENT,
+  SEARCH_DEBOUNCE_MS,
+  highlightName,
+  highlightSku,
+  matchedSku,
+  searchQueryFor,
+  type TextPart,
+} from "../../lib/productSearch";
+import {
   Pencil,
   Trash2,
   Package,
@@ -22,20 +33,23 @@ import {
   TriangleAlert,
   PackageX,
   BadgePercent,
-  LayoutGrid,
-  List as ListIcon,
+  TrendingUp,
+  Loader2,
 } from "lucide-react";
 import type { ApiError, ApiPagination } from "../../types";
 import type {
   Category,
   Product,
   ProductImage,
+  ProductPageResponse,
+  ProductStatsResponse,
 } from "../../types/product";
 
 type StockFilter = "all" | "in-stock" | "low-stock" | "out-of-stock";
 type BestsellerFilter = "all" | "bestseller" | "regular";
 type SaleFilter = "all" | "on-sale";
 type SortOption =
+  | "relevance"
   | "date-desc"
   | "date-asc"
   | "price-asc"
@@ -45,11 +59,15 @@ type SortOption =
   | "stock-desc"
   | "stock-asc"
   | "discount-desc";
-type SortColumn = "name" | "price" | "stock";
+type SortColumn = "name" | "price" | "stock" | "date";
 type QuickView = "all" | "low" | "out" | "sale" | "bestseller";
-type LayoutMode = "grid" | "list";
 
-const LAYOUT_STORAGE_KEY = "products:layout";
+/** Products per page, the same as the orders table. */
+const PAGE_SIZE = 25;
+
+/** How long, and how many, list pages are kept to show again without a request. */
+const PAGE_CACHE_MS = 30_000;
+const PAGE_CACHE_SIZE = 20;
 
 interface QuickViewConfig {
   key: QuickView;
@@ -64,14 +82,6 @@ interface QuickViewConfig {
   active: string;
   /** Count colour when the view has items. */
   count: string;
-}
-
-interface ProductListResponse {
-  success: boolean;
-  message?: string;
-  /** Either the product array itself or a wrapper object, depending on the backend version. */
-  data?: Product[] | { products?: Product[] };
-  pagination?: ApiPagination;
 }
 
 interface CategoryListResponse {
@@ -108,16 +118,68 @@ function getImageSrc(img: ProductImage | undefined) {
   return typeof img === "object" && img?.src ? img.src : img;
 }
 
+/** Same threshold as the categories page; the API's minStock / maxStock use it too. */
 const LOW_STOCK = 10;
 const stockOf = (item: Product): number => (item.stock !== undefined ? Number(item.stock) : 50);
 const salePrice = (item: Product): number => (item.discount > 0 ? Math.round(item.price * (1 - item.discount / 100)) : item.price);
+
+/** The backend's default per-variant low-stock threshold. */
+const VARIANT_LOW_STOCK = 5;
+
+interface VariantSummary {
+  /** Variants (or legacy sizes) the product is sold in. */
+  options: string[];
+  /** Variants saved as draft or hidden, so not on sale. */
+  notOnSale: number;
+  /** Active variants with no stock / at or below their own low-stock threshold. */
+  out: number;
+  low: number;
+  /** The SKU to show: the one the search matched, else the first. */
+  sku: string;
+  /** How many other SKUs the product has (shown as "+N"). */
+  moreSkus: number;
+}
+
+function summarizeVariants(item: Product, query = ""): VariantSummary {
+  const variants = item.variants ?? [];
+  if (!variants.length) {
+    return { options: item.sizes ?? [], notOnSale: 0, out: 0, low: 0, sku: "", moreSkus: 0 };
+  }
+  const active = variants.filter((v) => (v.status ?? "active") === "active");
+  const skus = variants.map((v) => v.sku?.trim()).filter((s): s is string => Boolean(s));
+  return {
+    options: active.map((v) => v.title?.trim() || v.label),
+    notOnSale: variants.length - active.length,
+    out: active.filter((v) => v.stock <= 0).length,
+    low: active.filter((v) => v.stock > 0 && v.stock <= (v.lowStockThreshold ?? VARIANT_LOW_STOCK)).length,
+    sku: (query && matchedSku(skus, query)) || skus[0] || "",
+    moreSkus: Math.max(0, skus.length - 1),
+  };
+}
+
+/** Text with the parts a search matched marked. */
+function Highlighted({ parts }: { parts: TextPart[] }) {
+  return (
+    <>
+      {parts.map((p, i) =>
+        p.match ? (
+          <mark key={i} className="bg-primary-100 text-inherit rounded-[3px] px-px dark:bg-primary/30">
+            {p.text}
+          </mark>
+        ) : (
+          <React.Fragment key={i}>{p.text}</React.Fragment>
+        ),
+      )}
+    </>
+  );
+}
 
 function ProductThumb({ src, alt }: ProductThumbProps) {
   const [failed, setFailed] = useState(false);
   return (
     <div className="w-10 h-10 rounded-lg bg-canvas-muted border border-hairline shrink-0 overflow-hidden flex items-center justify-center">
       {src && !failed ? (
-        <img src={src} alt={alt} className="w-full h-full object-cover" onError={() => setFailed(true)} />
+        <img src={src} alt={alt} loading="lazy" decoding="async" className="w-full h-full object-cover" onError={() => setFailed(true)} />
       ) : (
         <Package className="w-4 h-4 text-ink-faint" />
       )}
@@ -125,65 +187,112 @@ function ProductThumb({ src, alt }: ProductThumbProps) {
   );
 }
 
-function ProductCardImage({ src, alt, dimmed }: ProductThumbProps & { dimmed?: boolean }) {
-  const [failed, setFailed] = useState(false);
-  if (!src || failed) {
-    return (
-      <div className="w-full h-full flex items-center justify-center">
-        <Package className="w-10 h-10 text-ink-faint stroke-[1.25]" />
-      </div>
-    );
-  }
-  return (
-    <img
-      src={src}
-      alt={alt}
-      loading="lazy"
-      onError={() => setFailed(true)}
-      className={`w-full h-full object-contain p-5 transition-transform duration-300 group-hover:scale-105 ${
-        dimmed ? "grayscale opacity-60" : ""
-      }`}
-    />
-  );
-}
+/** The API's sort key for each sort the page offers. Every one ends with _id on the server, so pages never overlap. */
+const API_SORT: Record<SortOption, string> = {
+  // Best match first: only offered while searching (with no search the server sorts it as newest)
+  relevance: "relevance",
+  "date-desc": "newest",
+  "date-asc": "oldest",
+  "price-asc": "low-high",
+  "price-desc": "high-low",
+  "name-asc": "name-asc",
+  "name-desc": "name-desc",
+  "stock-asc": "stock-asc",
+  "stock-desc": "stock-desc",
+  "discount-desc": "discount-desc",
+};
+
+/** Stock views as the API's minStock / maxStock range. */
+const STOCK_RANGE: Record<StockFilter, { minStock?: number; maxStock?: number }> = {
+  all: {},
+  "in-stock": { minStock: LOW_STOCK + 1 },
+  "low-stock": { minStock: 1, maxStock: LOW_STOCK },
+  "out-of-stock": { maxStock: 0 },
+};
+
+type ViewCounts = Record<QuickView, number>;
 
 export default function List() {
   const { token, backendUrl, currency } = useAdminAuth();
   const router = useRouter();
+  // One page of products, searched, filtered and sorted by the API
   const [list, setList] = useState<Product[]>([]);
-  // Total catalogue size reported by the API (the unpaginated list is capped server-side)
-  const [catalogTotal, setCatalogTotal] = useState<number | null>(null);
+  const [pagination, setPagination] = useState<ApiPagination | null>(null);
   const [loading, setLoading] = useState(true);
+  // Catalogue-wide counts for the quick views (GET /product/stats)
+  const [viewCounts, setViewCounts] = useState<ViewCounts | null>(null);
+  const [categoryNames, setCategoryNames] = useState<string[]>([]);
+  const [page, setPage] = useState(1);
+
+  // What is typed, and the query the list was last searched for (cleaned, after typing pauses)
   const [searchTerm, setSearchTerm] = useState("");
+  const [search, setSearchRaw] = useState("");
 
   // Advanced Filtering & Sorting States
-  const [categoryFilter, setCategoryFilter] = useState("all");
-  const [stockFilter, setStockFilter] = useState<StockFilter>("all"); // 'all', 'in-stock', 'low-stock', 'out-of-stock'
-  const [bestsellerFilter, setBestsellerFilter] = useState<BestsellerFilter>("all"); // 'all', 'bestseller', 'regular'
-  const [saleFilter, setSaleFilter] = useState<SaleFilter>("all"); // 'all' or 'on-sale'
-  const [sortBy, setSortBy] = useState<SortOption>("date-desc"); // 'date-desc', 'date-asc', 'price-asc', 'price-desc', 'name-asc', 'name-desc', 'stock-desc', 'stock-asc', 'discount-desc'
+  const [categoryFilter, setCategoryFilterRaw] = useState("all");
+  const [stockFilter, setStockFilterRaw] = useState<StockFilter>("all");
+  const [bestsellerFilter, setBestsellerFilterRaw] = useState<BestsellerFilter>("all");
+  const [saleFilter, setSaleFilterRaw] = useState<SaleFilter>("all");
+  const [sortBy, setSortByRaw] = useState<SortOption>("date-desc");
 
-  // Product Dashboard / Insights Modal State
-  const [insightsModalOpen, setInsightsModalOpen] = useState(false);
-  const [insightsProduct, setInsightsProduct] = useState<Product | null>(null);
+  // A new search, filter or sort starts again from the first page. Both updates land in the same render, so the
+  // list is requested once (an effect resetting the page afterwards would first fetch the old page number).
+  const firstPage = <T,>(set: React.Dispatch<React.SetStateAction<T>>) =>
+    (value: React.SetStateAction<T>) => {
+      set(value);
+      setPage(1);
+    };
+  const setCategoryFilter = firstPage(setCategoryFilterRaw);
+  const setStockFilter = firstPage(setStockFilterRaw);
+  const setBestsellerFilter = firstPage(setBestsellerFilterRaw);
+  const setSaleFilter = firstPage(setSaleFilterRaw);
+  const setSortBy = firstPage(setSortByRaw);
+
+  // Searching switches the default sort (newest) to best match, and clearing the search switches it back
+  const applySearch = (next: string) => {
+    if (next === search) return;
+    setSearchRaw(next);
+    setPage(1);
+    if (next && !search) setSortByRaw((s) => (s === "date-desc" ? "relevance" : s));
+    if (!next) setSortByRaw((s) => (s === "relevance" ? "date-desc" : s));
+  };
+  const applySearchSoon = useDebouncedCallback(applySearch, SEARCH_DEBOUNCE_MS);
+
+  const onSearchChange = (value: string) => {
+    setSearchTerm(value);
+    const next = searchQueryFor(value);
+    // Typing back to what is already searched (or adding a trailing space) needs no request
+    if (next === search) applySearchSoon.cancel();
+    else applySearchSoon(next);
+  };
+
+  // Enter searches without waiting; Escape clears at once
+  const onSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") {
+      applySearchSoon.cancel();
+      applySearch(searchQueryFor(searchTerm));
+    } else if (e.key === "Escape" && searchTerm) {
+      e.preventDefault();
+      clearSearch();
+    }
+  };
+
+  const clearSearch = () => {
+    applySearchSoon.cancel();
+    setSearchTerm("");
+    applySearch("");
+    searchRef.current?.focus();
+  };
 
   // Delete Confirm Dialog State
   const [productToDelete, setProductToDelete] = useState<ProductToDelete | null>(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
 
+  const resultsRef = useRef<HTMLDivElement>(null);
+
   // "/" focuses the search box
   const searchRef = useRef<HTMLInputElement>(null);
 
-  // Card grid by default; remember the admin's choice between visits.
-  const [layout, setLayout] = useState<LayoutMode>("grid");
-  useEffect(() => {
-    const saved = window.localStorage.getItem(LAYOUT_STORAGE_KEY);
-    if (saved === "grid" || saved === "list") setLayout(saved);
-  }, []);
-  const changeLayout = (mode: LayoutMode) => {
-    setLayout(mode);
-    window.localStorage.setItem(LAYOUT_STORAGE_KEY, mode);
-  };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = document.activeElement?.tagName;
@@ -196,39 +305,100 @@ export default function List() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // Categories (for the category filter)
-  const [availableCategories, setAvailableCategories] = useState<Category[]>([]);
-
-  // Fetch categories from backend API dynamically
-  useEffect(() => {
-    const loadCategories = async () => {
-      try {
-        const res = await axios.get<CategoryListResponse>(backendUrl + "/api/v1/category");
-        if (res.data.success && Array.isArray(res.data.data)) {
-          setAvailableCategories(res.data.data);
-        }
-      } catch (err) {
-        const error = err as ApiError;
-        console.warn("Failed to load categories:", error.message);
+  // Categories for the filter: every category, plus names products use that no category has
+  const loadStats = useCallback(async () => {
+    try {
+      const [statsRes, categoryRes] = await Promise.all([
+        axios.get<ProductStatsResponse>(`${backendUrl}/api/v1/product/stats`, {
+          headers: { token },
+          params: { lowStock: LOW_STOCK },
+        }),
+        axios.get<CategoryListResponse>(`${backendUrl}/api/v1/category`).catch(() => null),
+      ]);
+      const stats = statsRes.data.data;
+      if (stats) {
+        const t = stats.totals;
+        setViewCounts({ all: t.all, low: t.lowStock, out: t.outOfStock, sale: t.onSale, bestseller: t.bestseller });
       }
-    };
-    loadCategories();
-  }, [backendUrl]);
+      const names = new Set<string>();
+      categoryRes?.data.data?.forEach((c) => c.name && names.add(c.name));
+      stats?.byCategory.forEach((c) => c.category && names.add(c.category));
+      setCategoryNames(Array.from(names).sort());
+    } catch (err) {
+      const error = err as ApiError;
+      console.warn("Failed to load product counts:", error.message);
+    }
+  }, [backendUrl, token]);
 
-  const fetchList = useCallback(async () => {
+  useEffect(() => {
+    if (token) loadStats();
+  }, [loadStats, token]);
+
+  // Newer requests win: typing or clicking quickly can't leave an older page on screen, and the request it
+  // replaces is cancelled so the server can stop working on it
+  const requestRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  // Pages seen in the last 30 s, so going back to a search (backspacing, undoing a filter) shows it at once.
+  // Cleared after a delete; edits happen on another page, which remounts this one with an empty cache.
+  const pageCache = useRef(new Map<string, { at: number; data: Product[]; pagination: ApiPagination | null }>());
+
+  // The URL's ?q= and ?category= are read before the first request, so a deep link loads once
+  const [urlRead, setUrlRead] = useState(false);
+
+  const fetchList = useCallback(async ({ fresh = false } = {}) => {
+    const requestId = ++requestRef.current;
+    abortRef.current?.abort();
+    const params: Record<string, string | number | boolean> = {
+      page,
+      limit: PAGE_SIZE,
+      sort: API_SORT[sortBy],
+      ...STOCK_RANGE[stockFilter],
+    };
+    if (search) {
+      params.search = search;
+      params.searchMode = "catalog";
+    }
+    if (categoryFilter !== "all") params.category = categoryFilter;
+    if (bestsellerFilter !== "all") params.bestseller = bestsellerFilter === "bestseller";
+    if (saleFilter === "on-sale") params.minDiscount = 1;
+
+    const key = JSON.stringify(params);
+    const cache = pageCache.current;
+    if (fresh) cache.clear();
+    const hit = cache.get(key);
+    if (hit && Date.now() - hit.at < PAGE_CACHE_MS) {
+      setList(hit.data);
+      setPagination(hit.pagination);
+      setLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    abortRef.current = controller;
     try {
       setLoading(true);
-      const res = await axios.get<ProductListResponse>(backendUrl + "/api/v1/product/list", {
-        headers: token ? { token } : {}
+      const res = await axios.get<ProductPageResponse>(backendUrl + "/api/v1/product/list", {
+        headers: token ? { token } : {},
+        params,
+        signal: controller.signal,
       });
+      if (requestId !== requestRef.current) return;
       if (res.data.success) {
-        const items = Array.isArray(res.data.data) ? res.data.data : res.data.data?.products || [];
-        setList(items);
-        setCatalogTotal(res.data.pagination?.total ?? items.length);
+        const data = res.data.data || [];
+        const nextPagination = res.data.pagination ?? null;
+        setList(data);
+        setPagination(nextPagination);
+        cache.delete(key);
+        cache.set(key, { at: Date.now(), data, pagination: nextPagination });
+        // Oldest first in a Map: keep the newest PAGE_CACHE_SIZE
+        while (cache.size > PAGE_CACHE_SIZE) cache.delete(cache.keys().next().value as string);
       } else {
         toast.error(res.data.message);
       }
     } catch (err) {
+      if (requestId !== requestRef.current || axios.isCancel(err)) return;
       const error = err as ApiError;
       toast.error(
         error.response?.data?.message ||
@@ -236,49 +406,70 @@ export default function List() {
           "Failed to load products",
       );
     } finally {
-      setLoading(false);
+      if (requestId === requestRef.current) setLoading(false);
     }
-  }, [backendUrl]);
+  }, [backendUrl, token, page, sortBy, stockFilter, search, categoryFilter, bestsellerFilter, saleFilter]);
 
   useEffect(() => {
-    fetchList();
-  }, [fetchList]);
+    if (urlRead) fetchList();
+  }, [fetchList, urlRead]);
 
-  // Deep link from the categories page: /list?category=<name>
+  // Deleting the last product on the last page: fall back to the page before it
   useEffect(() => {
-    const category = new URLSearchParams(window.location.search).get("category");
-    if (category) setCategoryFilter(category);
+    if (pagination?.totalPages && page > pagination.totalPages) setPage(pagination.totalPages);
+  }, [pagination, page]);
+
+  // Deep links: /list?category=<name> from the categories page, /list?q=<search> from a shared or reloaded search
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const category = params.get("category");
+    if (category) setCategoryFilterRaw(category);
+    const q = (params.get("q") ?? "").slice(0, MAX_SEARCH_LENGTH);
+    const query = searchQueryFor(q);
+    if (query) {
+      setSearchTerm(q);
+      setSearchRaw(query);
+      setSortByRaw("relevance");
+    }
+    setUrlRead(true);
   }, []);
 
-  // Deep linking to product dashboard from query parameters (?dashboard=<id> or ?insights=<id>)
+  // "View all products matching…" in the quick finder, when this page is already open
+  const applySearchRef = useRef(applySearch);
+  applySearchRef.current = applySearch;
   useEffect(() => {
-    if (typeof window !== "undefined" && list.length > 0) {
-      const params = new URLSearchParams(window.location.search);
-      const targetId = params.get("insights") || params.get("dashboard");
-      if (targetId) {
-        const found = list.find((p) => p._id === targetId);
-        if (found) {
-          openInsightsModal(found);
-        }
-      }
-    }
-  }, [list]);
+    const onSearch = (e: Event) => {
+      const typed = String((e as CustomEvent<{ query?: string }>).detail?.query ?? "").slice(0, MAX_SEARCH_LENGTH);
+      applySearchSoon.cancel();
+      setSearchTerm(typed);
+      applySearchRef.current(searchQueryFor(typed));
+    };
+    window.addEventListener(PRODUCT_SEARCH_EVENT, onSearch);
+    return () => window.removeEventListener(PRODUCT_SEARCH_EVENT, onSearch);
+  }, [applySearchSoon]);
 
-  // Open Product Insights / Dashboard Modal
-  const openInsightsModal = (product: Product) => {
-    setInsightsProduct(product);
-    setInsightsModalOpen(true);
-  };
+  // The search lives in the URL (?q=), so it survives a reload and the back button returns to it
+  useEffect(() => {
+    if (!urlRead) return;
+    const url = new URL(window.location.href);
+    if ((url.searchParams.get("q") ?? "") === search) return;
+    if (search) url.searchParams.set("q", search);
+    else url.searchParams.delete("q");
+    window.history.replaceState(window.history.state, "", url.pathname + url.search);
+  }, [search, urlRead]);
 
-  // Editing happens on its own page (/list/edit/:id)
+  // A product's only analytics view is its marketing report
+  const marketingHref = (id: string) => `/product-dashboard/${encodeURIComponent(id)}/marketing`;
+
+  // Old deep links to the removed insights popup (?dashboard=<id> or ?insights=<id>) open the marketing report
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const targetId = params.get("insights") || params.get("dashboard");
+    if (targetId) router.replace(marketingHref(targetId));
+  }, [router]);
+
+  // Editing happens on its own page (/list/edit/:id), which loads the product by id
   const openEditPage = (product: Product) => {
-    setInsightsModalOpen(false);
-    // Hand the product over in case it falls outside the (capped) list the edit page loads
-    try {
-      sessionStorage.setItem(`edit-product:${product._id}`, JSON.stringify(product));
-    } catch {
-      /* storage full or unavailable: the edit page loads the product itself */
-    }
     router.push(`/list/edit/${product._id}`);
   };
 
@@ -299,7 +490,7 @@ export default function List() {
 
       if (res.data.success) {
         toast.success(res.data.message || "Product deleted successfully");
-        await fetchList();
+        await Promise.all([fetchList({ fresh: true }), loadStats()]);
         setProductToDelete(null);
       } else {
         toast.error(res.data.message);
@@ -316,83 +507,19 @@ export default function List() {
     }
   };
 
-  // Dynamic distinct categories
-  const uniqueCategories = React.useMemo(() => {
-    const set = new Set<string>();
-    availableCategories.forEach((c) => {
-      if (c.name) set.add(c.name);
-    });
-    list.forEach((p) => {
-      if (p.category) set.add(p.category);
-    });
-    return Array.from(set).sort();
-  }, [availableCategories, list]);
+  // The filter can arrive by deep link before the names load, or name a category that has no products
+  const uniqueCategories = useMemo(
+    () => (categoryFilter !== "all" && !categoryNames.includes(categoryFilter)
+      ? [...categoryNames, categoryFilter].sort()
+      : categoryNames),
+    [categoryNames, categoryFilter],
+  );
 
-  // Filtered & Sorted Products
-  const filteredAndSortedList = React.useMemo(() => {
-    const filtered = list.filter((item) => {
-      // 1. Text Search
-      if (searchTerm.trim()) {
-        const term = searchTerm.toLowerCase();
-        const matchesName = item.name?.toLowerCase().includes(term);
-        const matchesCategory = item.category?.toLowerCase().includes(term);
-        if (!matchesName && !matchesCategory) {
-          return false;
-        }
-      }
-
-      // 2. Category Filter
-      if (categoryFilter !== "all" && item.category !== categoryFilter) {
-        return false;
-      }
-
-      // 3. Stock Filter
-      const currentStock = item.stock !== undefined ? Number(item.stock) : 50;
-      if (stockFilter === "in-stock" && currentStock <= 10) return false;
-      if (stockFilter === "low-stock" && (currentStock < 1 || currentStock > 10)) return false;
-      if (stockFilter === "out-of-stock" && currentStock > 0) return false;
-
-      // 4. Bestseller Filter
-      if (bestsellerFilter === "bestseller" && !item.bestseller) return false;
-      if (bestsellerFilter === "regular" && item.bestseller) return false;
-
-      // 5. Sale / Discount Filter
-      if (saleFilter === "on-sale" && (!item.discount || Number(item.discount) <= 0)) {
-        return false;
-      }
-
-      return true;
-    });
-
-    // Apply Sorting
-    return filtered.sort((a, b) => {
-      const discountedA = a.discount > 0 ? Math.round(a.price * (1 - a.discount / 100)) : a.price;
-      const discountedB = b.discount > 0 ? Math.round(b.price * (1 - b.discount / 100)) : b.price;
-      const stockA = a.stock !== undefined ? Number(a.stock) : 50;
-      const stockB = b.stock !== undefined ? Number(b.stock) : 50;
-
-      if (sortBy === "date-desc") {
-        return (b.date || 0) - (a.date || 0);
-      } else if (sortBy === "date-asc") {
-        return (a.date || 0) - (b.date || 0);
-      } else if (sortBy === "price-asc") {
-        return discountedA - discountedB;
-      } else if (sortBy === "price-desc") {
-        return discountedB - discountedA;
-      } else if (sortBy === "name-asc") {
-        return (a.name || "").localeCompare(b.name || "");
-      } else if (sortBy === "name-desc") {
-        return (b.name || "").localeCompare(a.name || "");
-      } else if (sortBy === "stock-desc") {
-        return stockB - stockA;
-      } else if (sortBy === "stock-asc") {
-        return stockA - stockB;
-      } else if (sortBy === "discount-desc") {
-        return (b.discount || 0) - (a.discount || 0);
-      }
-      return 0;
-    });
-  }, [list, searchTerm, categoryFilter, stockFilter, bestsellerFilter, saleFilter, sortBy]);
+  const goToPage = (next: number) => {
+    setPage(next);
+    // The pager sits below the results: bring the toolbar back into view if it scrolled away
+    resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  };
 
   // Clickable Header Sorting Helper
   const handleSortClick = (col: SortColumn) => {
@@ -402,11 +529,15 @@ export default function List() {
       setSortBy(prev => prev === "price-asc" ? "price-desc" : "price-asc");
     } else if (col === "stock") {
       setSortBy(prev => prev === "stock-desc" ? "stock-asc" : "stock-desc");
+    } else if (col === "date") {
+      setSortBy(prev => prev === "date-desc" ? "date-asc" : "date-desc");
     }
   };
 
   const resetAllFilters = () => {
+    applySearchSoon.cancel();
     setSearchTerm("");
+    setSearchRaw("");
     setCategoryFilter("all");
     setStockFilter("all");
     setBestsellerFilter("all");
@@ -420,16 +551,11 @@ export default function List() {
     stockFilter !== "all" ||
     bestsellerFilter !== "all" ||
     saleFilter !== "all" ||
-    sortBy !== "date-desc";
+    sortBy !== (search ? "relevance" : "date-desc");
 
-  // Quick views map onto the stock / sale / bestseller filters
-  const viewCounts = useMemo<Record<QuickView, number>>(() => ({
-    all: list.length,
-    low: list.filter((p) => stockOf(p) >= 1 && stockOf(p) <= LOW_STOCK).length,
-    out: list.filter((p) => stockOf(p) <= 0).length,
-    sale: list.filter((p) => Number(p.discount) > 0).length,
-    bestseller: list.filter((p) => p.bestseller).length,
-  }), [list]);
+  const catalogTotal = viewCounts?.all ?? null;
+  const matchTotal = pagination?.total ?? list.length;
+  const hasProducts = (catalogTotal ?? matchTotal) > 0;
 
   const activeView: QuickView | null =
     stockFilter === "low-stock" ? "low"
@@ -513,16 +639,20 @@ export default function List() {
     );
   };
 
-  const colCount = 4;
+  const colCount = 6;
 
   const emptyState = (
     <div className="py-16 text-center">
       <Package className="w-8 h-8 text-ink-faint mx-auto mb-3 stroke-[1.25]" />
-      <p className="text-h4">
-        {list.length ? "No products match these filters" : "No products yet"}
+      <p className="text-h4 break-words px-4">
+        {!hasProducts ? "No products yet" : search ? `No products match “${search}”` : "No products match these filters"}
       </p>
       <p className="text-xs text-ink-muted mt-1">
-        {list.length ? "Try a different search or clear the filters." : "Add your first product to get started."}
+        {!hasProducts
+          ? "Add your first product to get started."
+          : search
+            ? "Search finds words at the start of a product name, or any part of a SKU. Check the spelling or try fewer words."
+            : "Try a different filter or clear the filters."}
       </p>
       {isFiltered ? (
         <button
@@ -532,7 +662,7 @@ export default function List() {
         >
           Clear filters
         </button>
-      ) : !list.length && (
+      ) : !hasProducts && (
         <Link href="/add" className="btn btn-sm btn-primary mt-4">
           Add product
         </Link>
@@ -557,6 +687,12 @@ export default function List() {
             >
               Reviews
             </Link>
+            <ProductExportButton
+              backendUrl={backendUrl}
+              token={token}
+              category={categoryFilter !== "all" ? categoryFilter : null}
+              totalProducts={catalogTotal ?? undefined}
+            />
             <Link
               href="/add"
               className="btn btn-md btn-primary"
@@ -571,7 +707,7 @@ export default function List() {
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
         {views.map((v) => {
           const active = activeView === v.key;
-          const count = viewCounts[v.key];
+          const count = viewCounts?.[v.key] ?? 0;
           const Icon = v.icon;
           return (
             <button
@@ -605,7 +741,7 @@ export default function List() {
                   count > 0 ? v.count : "text-ink-faint"
                 }`}
               >
-                {count}
+                {viewCounts ? count : "–"}
               </span>
             </button>
           );
@@ -613,21 +749,46 @@ export default function List() {
       </div>
 
       {/* Toolbar */}
-      <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
-        <div className="relative w-full lg:max-w-xs">
-          <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-faint pointer-events-none" />
+      <div ref={resultsRef} className="flex flex-col lg:flex-row lg:items-center gap-2.5 scroll-mt-4">
+        <div className="relative w-full lg:max-w-sm" role="search">
+          {loading && search ? (
+            <Loader2 className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-primary dark:text-primary-300 pointer-events-none animate-spin" aria-hidden />
+          ) : (
+            <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-primary dark:text-primary-300 pointer-events-none" aria-hidden />
+          )}
           <input
             ref={searchRef}
             type="text"
-            placeholder="Search products"
+            placeholder="Search by name or SKU"
+            aria-label="Search products by name or SKU"
             value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            onKeyDown={(e) => e.key === "Escape" && setSearchTerm("")}
-            className="form-input form-input-sm pl-10 pr-10"
+            maxLength={MAX_SEARCH_LENGTH}
+            onChange={(e) => onSearchChange(e.target.value)}
+            onKeyDown={onSearchKeyDown}
+            autoComplete="off"
+            spellCheck={false}
+            enterKeyHint="search"
+            className={`form-input form-input-sm pl-10 pr-10 truncate font-medium placeholder:font-normal placeholder:text-ink-muted shadow-luxury-sm ring-3 hover:border-primary/70 focus:border-primary focus:ring-4 focus:ring-primary/15 ${
+              searchTerm
+                ? "border-primary ring-primary/12 bg-primary-50 dark:bg-primary/10"
+                : "border-primary/45 ring-primary/6 bg-surface"
+            }`}
           />
-          <kbd className="absolute right-3 top-1/2 -translate-y-1/2 px-2 py-0.5 rounded-full border border-border bg-surface text-[10px] text-ink-faint font-body">
-            /
-          </kbd>
+          {searchTerm ? (
+            <button
+              type="button"
+              onClick={clearSearch}
+              className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full text-primary dark:text-primary-300 hover:bg-primary/10 cursor-pointer transition"
+              aria-label="Clear search"
+              title="Clear search (Esc)"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          ) : (
+            <kbd className="absolute right-3 top-1/2 -translate-y-1/2 px-2 py-0.5 rounded-full border border-primary/25 bg-primary-50 text-[10px] font-semibold text-primary dark:bg-primary/15 dark:text-primary-300 font-body pointer-events-none">
+              /
+            </kbd>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -642,7 +803,8 @@ export default function List() {
             ))}
           </select>
 
-          <select value={sortBy} onChange={(e) => setSortBy(e.target.value as SortOption)} className={selectClass}>
+          <select value={sortBy} onChange={(e) => setSortBy(e.target.value as SortOption)} className={selectClass} aria-label="Sort products">
+            {search && <option value="relevance">Best match</option>}
             <option value="date-desc">Newest first</option>
             <option value="date-asc">Oldest first</option>
             <option value="name-asc">Name A → Z</option>
@@ -667,191 +829,15 @@ export default function List() {
         </div>
 
         <div className="lg:ml-auto flex items-center justify-between lg:justify-end gap-3">
-          <span className="text-xs text-ink-muted">
-            <span className="font-heading font-semibold text-ink tabular-nums">{filteredAndSortedList.length}</span>
-            {filteredAndSortedList.length !== list.length && <> of {list.length}</>}{" "}
-            {filteredAndSortedList.length === 1 ? "product" : "products"}
+          <span className="text-xs text-ink-muted" aria-live="polite" aria-atomic="true">
+            <span className="font-heading font-semibold text-ink tabular-nums">{matchTotal}</span>
+            {catalogTotal !== null && matchTotal !== catalogTotal && <> of {catalogTotal}</>}{" "}
+            {(catalogTotal !== null && matchTotal !== catalogTotal ? catalogTotal : matchTotal) === 1 ? "product" : "products"}
           </span>
-          <div className="segmented shrink-0" role="group" aria-label="Layout">
-            {([
-              { mode: "grid", label: "Grid view", Icon: LayoutGrid },
-              { mode: "list", label: "List view", Icon: ListIcon },
-            ] as const).map(({ mode, label, Icon }) => (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => changeLayout(mode)}
-                aria-pressed={layout === mode}
-                title={label}
-                aria-label={label}
-                className={`segmented-item px-2.5 py-1.5 ${
-                  layout === mode ? "segmented-item-active" : "text-ink-muted hover:text-ink"
-                }`}
-              >
-                <Icon className="w-4 h-4" />
-              </button>
-            ))}
-          </div>
         </div>
       </div>
 
-      {catalogTotal !== null && catalogTotal > list.length && (
-        <div className="card-muted px-5 py-3 text-xs text-ink-muted">
-          Showing the newest <strong className="text-ink">{list.length}</strong> of{" "}
-          <strong className="text-ink">{catalogTotal}</strong> products. Filters on this page apply to the loaded
-          products only.
-        </div>
-      )}
-
-      {/* Product cards */}
-      {layout === "grid" && (
-        loading ? (
-          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4">
-            {[...Array(8)].map((_, i) => (
-              <div key={i} className="card overflow-hidden animate-pulse">
-                <div className="aspect-[4/3] bg-canvas-muted" />
-                <div className="p-4 space-y-2.5">
-                  <div className="h-2.5 w-20 rounded-full bg-canvas-muted" />
-                  <div className="h-3.5 w-4/5 rounded-full bg-canvas-muted" />
-                  <div className="flex justify-between pt-2">
-                    <div className="h-4 w-14 rounded-full bg-canvas-muted" />
-                    <div className="h-5 w-16 rounded-full bg-canvas-muted" />
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : filteredAndSortedList.length === 0 ? (
-          <div className="card">{emptyState}</div>
-        ) : (
-          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4">
-            {filteredAndSortedList.map((item, idx) => {
-              const rawImg = Array.isArray(item.image) ? item.image[0] : item.image;
-              const stock = stockOf(item);
-              const isOut = stock <= 0;
-              const isLow = !isOut && stock <= LOW_STOCK;
-
-              return (
-                <article
-                  key={item._id || idx}
-                  className={`group card card-hover overflow-hidden flex flex-col hover:-translate-y-0.5 ${
-                    isOut ? "border-status-danger-border" : isLow ? "border-status-warning-border" : ""
-                  }`}
-                >
-                  {/* Image */}
-                  <div className="relative aspect-[4/3] bg-gradient-to-b from-canvas-subtle to-canvas-muted overflow-hidden">
-                    <button
-                      type="button"
-                      onClick={() => openInsightsModal(item)}
-                      className="absolute inset-0 cursor-pointer"
-                      aria-label={`View insights for ${item.name}`}
-                    >
-                      <ProductCardImage src={getImageSrc(rawImg)} alt={item.name} dimmed={isOut} />
-                    </button>
-
-                    <div className="absolute top-3 left-3 flex flex-col items-start gap-1.5 pointer-events-none">
-                      {item.bestseller && (
-                        <span className="badge badge-tertiary px-2.5 py-0.5 text-[11px] shadow-luxury-sm">
-                          <Star className="w-3 h-3 fill-current" />
-                          Bestseller
-                        </span>
-                      )}
-                      {item.discount > 0 && (
-                        <span className="badge bg-status-success text-white px-2.5 py-0.5 text-[11px] shadow-luxury-sm tabular-nums">
-                          −{item.discount}%
-                        </span>
-                      )}
-                    </div>
-
-                    {isOut && (
-                      <span className="absolute bottom-3 left-1/2 -translate-x-1/2 badge badge-danger shadow-luxury-sm pointer-events-none">
-                        Out of stock
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Details */}
-                  <div className="flex flex-col flex-1 gap-1 p-4">
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted truncate">
-                      {item.category}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => openInsightsModal(item)}
-                      className="text-sm font-semibold text-ink leading-snug line-clamp-2 text-left cursor-pointer hover:text-primary transition-colors"
-                      title={item.name}
-                    >
-                      {item.name}
-                    </button>
-
-                    <div className="mt-auto pt-3 flex flex-wrap items-end justify-between gap-x-2 gap-y-1.5">
-                      <div className="min-w-0">
-                        <div className="font-heading text-lg font-semibold text-ink tabular-nums leading-tight">
-                          {item.variants?.length ? <span className="text-xs font-medium text-ink-muted mr-1">From</span> : null}
-                          {currency}{salePrice(item)}
-                        </div>
-                        {item.discount > 0 && (
-                          <div className="font-heading text-[11px] text-ink-faint line-through tabular-nums">
-                            {currency}{item.price}
-                          </div>
-                        )}
-                      </div>
-                      <span
-                        className={`badge px-2.5 py-0.5 ${
-                          isOut ? "badge-danger" : isLow ? "badge-warning" : "badge-success"
-                        }`}
-                        title={`${Math.max(stock, 0)} in stock`}
-                      >
-                        <span
-                          className={`w-1.5 h-1.5 rounded-full ${
-                            isOut ? "bg-status-danger" : isLow ? "bg-status-warning" : "bg-status-success"
-                          }`}
-                        />
-                        <span className="tabular-nums">
-                          {isOut ? "0 left" : isLow ? `${stock} left` : `${stock} in stock`}
-                        </span>
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Actions */}
-                  <div className="flex items-center gap-1 border-t border-border px-2 py-1.5 bg-canvas/40">
-                    <button
-                      type="button"
-                      onClick={() => openInsightsModal(item)}
-                      className="btn btn-ghost btn-sm flex-1 min-w-0 px-2 sm:px-4 justify-center text-ink-secondary"
-                    >
-                      <BarChart3 className="w-4 h-4" />
-                      <span className="hidden sm:inline">Insights</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openEditPage(item)}
-                      className="btn btn-ghost btn-icon p-2 text-ink-muted"
-                      title="Edit"
-                      aria-label={`Edit ${item.name}`}
-                    >
-                      <Pencil className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => removeProduct(item._id, item.name)}
-                      className="btn btn-ghost btn-icon p-2 text-ink-muted hover:text-status-danger hover:bg-status-danger-bg"
-                      title="Delete"
-                      aria-label={`Delete ${item.name}`}
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        )
-      )}
-
       {/* Product table */}
-      {layout === "list" && (
       <div className="card overflow-hidden">
         <div className="overflow-x-auto">
           <table className="table-base table-stack md:whitespace-nowrap">
@@ -860,18 +846,22 @@ export default function List() {
                 <th className="py-3 px-5">
                   <SortHeader col="name" asc="name-asc" desc="name-desc" label="Product" />
                 </th>
+                <th className="py-3 px-4">Variants</th>
                 <th className="py-3 px-4 text-right">
                   <SortHeader col="price" asc="price-asc" desc="price-desc" label="Price" align="right" />
                 </th>
                 <th className="py-3 px-4">
                   <SortHeader col="stock" asc="stock-asc" desc="stock-desc" label="Stock" />
                 </th>
+                <th className="py-3 px-4 md:max-lg:hidden">
+                  <SortHeader col="date" asc="date-asc" desc="date-desc" label="Added" />
+                </th>
                 <th className="py-3 px-5 w-px" aria-label="Actions" />
               </tr>
             </thead>
 
-            <tbody>
-              {loading ? (
+            <tbody className={loading && list.length > 0 ? "opacity-60 transition-opacity" : "transition-opacity"} aria-busy={loading}>
+              {loading && list.length === 0 ? (
                 [...Array(6)].map((_, i) => (
                   <tr key={i} className="border-b border-border last:border-0 animate-pulse">
                     <td className="py-3 px-5">
@@ -883,19 +873,26 @@ export default function List() {
                         </div>
                       </div>
                     </td>
+                    <td className="px-4"><div className="h-3 w-24 rounded-full bg-canvas-muted" /></td>
                     <td className="px-4"><div className="h-3.5 w-12 rounded-full bg-canvas-muted ml-auto" /></td>
                     <td className="px-4"><div className="h-3 w-20 rounded-full bg-canvas-muted" /></td>
+                    <td className="px-4 md:max-lg:hidden"><div className="h-3 w-20 rounded-full bg-canvas-muted" /></td>
                     <td className="px-5" />
                   </tr>
                 ))
-              ) : filteredAndSortedList.length === 0 ? (
+              ) : list.length === 0 ? (
                 <tr>
                   <td colSpan={colCount}>{emptyState}</td>
                 </tr>
               ) : (
-                filteredAndSortedList.map((item, idx) => {
+                list.map((item, idx) => {
                   const rawImg = Array.isArray(item.image) ? item.image[0] : item.image;
                   const stock = stockOf(item);
+                  const variants = summarizeVariants(item, search);
+                  const variantAlerts = [
+                    variants.out > 0 && `${variants.out} out`,
+                    variants.low > 0 && `${variants.low} low`,
+                  ].filter(Boolean);
 
                   return (
                     <tr key={item._id || idx} className="table-row group">
@@ -905,23 +902,64 @@ export default function List() {
                           <ProductThumb src={getImageSrc(rawImg)} alt={item.name} />
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5 min-w-0">
-                              <button
-                                type="button"
-                                onClick={() => openInsightsModal(item)}
-                                className="text-sm font-semibold text-ink truncate hover:text-primary hover:underline underline-offset-2 cursor-pointer text-left"
-                                title={item.name}
+                              <Link
+                                href={marketingHref(item._id)}
+                                className="text-sm font-semibold text-ink truncate hover:text-primary hover:underline underline-offset-2 text-left"
+                                title={`${item.name}: open the marketing report`}
                               >
-                                {item.name}
-                              </button>
+                                {search ? <Highlighted parts={highlightName(item.name, search)} /> : item.name}
+                              </Link>
                               {item.bestseller && (
                                 <Star className="w-3.5 h-3.5 shrink-0 fill-accent text-accent" aria-label="Bestseller" />
                               )}
                             </div>
                             <p className="text-xs text-ink-muted truncate">
                               {item.category}
+                              {variants.sku && (
+                                <>
+                                  <span className="mx-1.5 text-ink-faint">·</span>
+                                  <span className="font-mono text-[11px] text-ink-secondary">
+                                    {search ? <Highlighted parts={highlightSku(variants.sku, search)} /> : variants.sku}
+                                  </span>
+                                  {variants.moreSkus > 0 && (
+                                    <span className="ml-1 text-[11px] text-ink-faint">+{variants.moreSkus}</span>
+                                  )}
+                                </>
+                              )}
                             </p>
                           </div>
                         </div>
+                      </td>
+
+                      {/* Variants */}
+                      <td data-label="Variants" className="px-4">
+                        {variants.options.length > 1 ? (
+                          <>
+                            <div className="text-sm font-medium text-ink tabular-nums">
+                              {variants.options.length} variants
+                            </div>
+                            <div
+                              className="text-xs text-ink-muted truncate md:max-w-[11rem]"
+                              title={variants.options.join(", ")}
+                            >
+                              {variants.options.join(" · ")}
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="text-sm text-ink-secondary truncate md:max-w-[11rem]">
+                              {variants.options[0] || "Single"}
+                            </div>
+                            {variants.options.length === 1 && (
+                              <div className="text-xs text-ink-muted">1 variant</div>
+                            )}
+                          </>
+                        )}
+                        {variants.notOnSale > 0 && (
+                          <div className="text-[11px] text-ink-faint">
+                            +{variants.notOnSale} not on sale
+                          </div>
+                        )}
                       </td>
 
                       {/* Price */}
@@ -956,20 +994,37 @@ export default function List() {
                             {stock <= 0 ? "Out of stock" : stock <= LOW_STOCK ? `${stock} left` : stock}
                           </span>
                         </span>
+                        {/* A healthy total can hide a variant that has run out */}
+                        {stock > 0 && variantAlerts.length > 0 && (
+                          <div
+                            className={`mt-1 text-[11px] font-medium ${
+                              variants.out > 0 ? "text-status-danger" : "text-status-warning"
+                            }`}
+                          >
+                            Variants: {variantAlerts.join(", ")}
+                          </div>
+                        )}
+                      </td>
+
+                      {/* Added */}
+                      <td data-label="Added" className="px-4 whitespace-nowrap md:max-lg:hidden">
+                        <div className="text-sm text-ink-secondary tabular-nums">{formatDate(item.date)}</div>
+                        {item.date ? (
+                          <div className="text-[11px] text-ink-muted">{formatRelative(item.date)}</div>
+                        ) : null}
                       </td>
 
                       {/* Actions */}
                       <td data-stack="actions" className="px-5 whitespace-nowrap">
                         <div className="flex items-center justify-end gap-0.5 md:pointer-fine:opacity-0 md:pointer-fine:group-hover:opacity-100 md:pointer-fine:focus-within:opacity-100 transition">
-                          <button
-                            type="button"
-                            onClick={() => openInsightsModal(item)}
+                          <Link
+                            href={marketingHref(item._id)}
                             className="btn btn-ghost btn-icon p-2 text-ink-muted"
-                            title="Insights"
-                            aria-label="Insights"
+                            title="Marketing report"
+                            aria-label="Marketing report"
                           >
-                            <BarChart3 className="w-4 h-4" />
-                          </button>
+                            <TrendingUp className="w-4 h-4" />
+                          </Link>
                           <button
                             type="button"
                             onClick={() => openEditPage(item)}
@@ -997,19 +1052,12 @@ export default function List() {
             </tbody>
           </table>
         </div>
+        {(pagination?.totalPages ?? 1) > 1 && (
+          <div className="px-4 sm:px-5 border-t border-border">
+            <Pagination pagination={pagination} onPageChange={goToPage} loading={loading} />
+          </div>
+        )}
       </div>
-      )}
-
-      {/* PRODUCT DASHBOARD & INSIGHTS MODAL */}
-      <ProductDashboardModal
-        isOpen={insightsModalOpen}
-        onClose={() => setInsightsModalOpen(false)}
-        product={insightsProduct}
-        token={token}
-        backendUrl={backendUrl}
-        currency={currency}
-        onEditProduct={openEditPage}
-      />
 
       {/* Delete Confirmation Dialog */}
       <ConfirmDialog

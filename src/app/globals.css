@@ -113,6 +113,14 @@
   --color-status-info-soft: #60A5FA;
   --color-status-info-deep: #1A2E3D;
 
+  /* ---------- Charts ----------
+     Categorical series, validated for colour-blind separation and contrast on the light and dark surfaces
+     (dataviz validator). Series 1 is the brand; dark mode picks its own steps below. */
+  --color-chart-1: #9E3701;
+  --color-chart-2: #2A6FB0;
+  --color-chart-1-wash: rgb(158 55 1 / 0.10);
+  --color-chart-muted: var(--color-primary-200);
+
   /* ---------- Typography ---------- */
   /* Primary (Outfit): headings, figures, prices. Secondary (DM Sans): body, nav, buttons, forms. */
   --font-primary: var(--font-outfit), "Outfit", ui-sans-serif, system-ui, sans-serif;
@@ -179,6 +187,10 @@
   --color-admin-sidebar-text: var(--color-neutral-50);
   --color-admin-sidebar-active-text: var(--color-primary-300);
   --color-admin-sidebar-muted: var(--color-neutral-400);
+  --color-chart-1: #C46A25;
+  --color-chart-2: #5B93D6;
+  --color-chart-1-wash: rgb(196 106 37 / 0.14);
+  --color-chart-muted: var(--color-neutral-800);
 }
 
 /* =============================================================================
@@ -575,3 +587,13 @@
 .Toastify__toast--error { border-left: 4px solid var(--color-status-danger) !important; }
 .Toastify__toast--info { border-left: 4px solid var(--color-primary) !important; }
 .Toastify__progress-bar { background: var(--color-primary) !important; }
+
+/* Printing a report page (one that holds [data-print-report]): drop the app chrome and let the page flow */
+@media print {
+  body:has([data-print-report]) header,
+  body:has([data-print-report]) aside,
+  body:has([data-print-report]) [data-print-hide] { display: none !important; }
+  body:has([data-print-report]) .h-dvh,
+  body:has([data-print-report]) main { height: auto !important; overflow: visible !important; }
+  body:has([data-print-report]) .card { break-inside: avoid; }
+}

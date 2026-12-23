@@ -30,4 +30,8 @@ export interface ApiPagination {
   limit?: number;
   totalPages?: number;
   hasNextPage?: boolean;
+  /** Numbered paging stops here; go further with a cursor (GET /product/list). */
+  maxPage?: number;
+  /** Cursor paging: pass back as `cursor` for the next page; null on the last page. */
+  nextCursor?: string | null;
 }

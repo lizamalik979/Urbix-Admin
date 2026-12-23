@@ -14,7 +14,11 @@ export const toCsv = (header: string[], rows: Cell[][]): string =>
   [header, ...rows].map((row) => row.map(escapeCell).join(',')).join('\r\n');
 
 export const downloadCsv = (filename: string, csv: string): void => {
-  const blob = new Blob(['﻿', csv], { type: 'text/csv;charset=utf-8' });
+  saveBlob(filename, new Blob(['﻿', csv], { type: 'text/csv;charset=utf-8' }));
+};
+
+/** Save a Blob (e.g. a file the API sent) through the browser's download. */
+export const saveBlob = (filename: string, blob: Blob): void => {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;

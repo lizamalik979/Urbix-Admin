@@ -56,11 +56,12 @@ export interface DashboardProduct {
   variants?: ProductVariant[];
 }
 
-/** GET /api/v1/product/list: `data` is either the array or wrapped in `{ products }`. */
+/** GET /api/v1/product/list?page=1&maxStock=…&sort=stock-asc: one page of low-stock products. */
 export interface DashboardProductListResponse {
   success: boolean;
   message?: string;
-  data?: DashboardProduct[] | { products?: DashboardProduct[] };
+  data?: DashboardProduct[];
+  pagination?: { total?: number };
 }
 
 /** GET /api/v1/user/2fa/status */
@@ -147,16 +148,6 @@ export interface OrderStatusCounts {
   delivered: number;
   cancelled: number;
   total: number;
-}
-
-/** A best-selling product row, aggregated from the items of revenue-counting orders. */
-export interface TopProduct {
-  _id?: string;
-  name?: string;
-  image?: ImageSource;
-  unitsSold: number;
-  revenue: number;
-  stock?: number;
 }
 
 export interface CustomerInsights {

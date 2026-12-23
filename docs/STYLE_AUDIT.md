@@ -1,4 +1,4 @@
-# Style Audit: Forever Admin
+# Style Audit: Urbix Admin
 
 **Date:** 2026-12-07 · **Scope:** every `.jsx` file under `src/` (49 files, ~14,000 lines) · **Status:** Phase 1 (audit only; no code changed)
 
